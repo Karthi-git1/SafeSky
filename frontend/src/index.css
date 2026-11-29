@@ -1,0 +1,150 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: #ECF0F3;
+    color: #1E293B;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    min-height: 100vh;
+  }
+
+  input,
+  textarea,
+  select {
+    outline: none;
+  }
+
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  textarea:-webkit-autofill,
+  select:-webkit-autofill {
+    -webkit-box-shadow: 0 0 0 1000px #ECF0F3 inset !important;
+    -webkit-text-fill-color: #1E293B !important;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: 2px solid #2563EB;
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .neu-panel {
+    background: #ECF0F3;
+    border: none;
+    box-shadow: 8px 8px 18px #D1D9E6, -6px -6px 14px rgba(255, 255, 255, 0.85);
+  }
+
+  .neu-card {
+    background: #ECF0F3;
+    border: none;
+    box-shadow: 7px 7px 16px #D1D9E6, -5px -5px 12px rgba(255, 255, 255, 0.85);
+    transition: box-shadow 0.2s ease, transform 0.2s ease;
+  }
+
+  .neu-card:hover {
+    box-shadow: 9px 9px 20px #C7D1E0, -6px -6px 14px rgba(255, 255, 255, 0.9);
+  }
+
+  .neu-inset {
+    background: #E7ECF1;
+    border: none;
+    box-shadow: inset 3px 3px 7px #D1D9E6, inset -3px -3px 7px rgba(255, 255, 255, 0.8);
+  }
+
+  .neu-donut-groove {
+    background: #ECF0F3;
+    box-shadow: inset 12px 12px 24px #D1D9E6, inset -12px -12px 24px #FFFFFF;
+  }
+
+  .neu-donut-center {
+    background: #ECF0F3;
+    box-shadow: 10px 10px 22px #D1D9E6, -10px -10px 22px #FFFFFF;
+  }
+
+  .neu-header {
+    background: #ECF0F3;
+    border: none;
+    box-shadow: 0 6px 16px rgba(209, 217, 230, 0.65);
+  }
+
+  .neu-input {
+    background: #E7ECF1;
+    border: none;
+    box-shadow: inset 3px 3px 7px #D1D9E6, inset -3px -3px 7px rgba(255, 255, 255, 0.8);
+    transition: box-shadow 0.2s ease, background-color 0.2s ease;
+  }
+
+  .neu-input:focus {
+    background: #ECF0F3;
+    box-shadow: inset 2px 2px 5px #C7D1E0, inset -2px -2px 5px rgba(255, 255, 255, 0.85);
+  }
+
+  .neu-btn-soft {
+    background: #ECF0F3;
+    border: none;
+    box-shadow: 6px 6px 14px #D1D9E6, -6px -6px 14px #FFFFFF;
+    transition: all 0.18s ease;
+  }
+
+  .neu-btn-soft:hover {
+    background: #F1F4F7;
+  }
+
+  .neu-btn-soft:active {
+    box-shadow: inset 4px 4px 8px #D1D9E6, inset -4px -4px 8px #FFFFFF;
+  }
+
+  .neu-btn-primary {
+    background: linear-gradient(135deg, #2563EB, #1D4ED8);
+    border: none;
+    box-shadow: 6px 6px 14px rgba(29, 78, 216, 0.28), -5px -5px 12px #FFFFFF;
+    transition: all 0.18s ease;
+  }
+
+  .neu-btn-primary:hover {
+    background: linear-gradient(135deg, #1D4ED8, #1E40AF);
+  }
+}
+
+.sky-hero-bg {
+  background-image: linear-gradient(
+      180deg,
+      rgba(29, 78, 216, 0.3) 0%,
+      rgba(56, 189, 248, 0.2) 55%,
+      rgba(236, 240, 243, 0.98) 100%
+    ),
+    url('/assets/sky-hero.jpg');
+  background-size: cover;
+  background-position: center;
+}
+
+.sky-banner-bg {
+  background-image: linear-gradient(
+      125deg,
+      rgba(23, 37, 84, 0.72) 0%,
+      rgba(29, 78, 216, 0.54) 55%,
+      rgba(56, 189, 248, 0.42) 100%
+    ),
+    url('/assets/sky-hero.jpg');
+  background-size: cover;
+  background-position: center;
+  box-shadow: 10px 10px 22px #D1D9E6, -10px -10px 22px #FFFFFF;
+}
+
+/* Leaflet map container rounded polish */
+.leaflet-container {
+  font-family: 'Inter', system-ui, sans-serif;
+  z-index: 1;
+}
