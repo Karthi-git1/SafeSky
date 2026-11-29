@@ -1,15 +1,4 @@
-"""Smart Daily Planner routes backed by hourly forecasts and Groq AI.
-
-This module generates time-optimized daily activity plans:
-- Morning, afternoon, and evening activity recommendations
-- Based on actual 24-hour hourly AQI and weather forecasts
-- Considers user occupation, exercise habits, and family profile
-- Saves plans to database for staleness detection and alert triggers
-- Never assumes morning/evening is cleaner without forecast verification
-
-All plans are grounded in real Open-Meteo forecast data with transparent
-time window selection and environmental context citations.
-"""
+"""Smart Daily Planner routes backed by hourly forecasts and Groq AI."""
 
 from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Query
@@ -30,26 +19,7 @@ router = APIRouter(prefix="/api/planner", tags=["Smart Daily Planner"])
 
 @router.post("/generate", response_model=PlannerResponse)
 async def generate_daily_plan(payload: PlannerRequest):
-    """Build a Morning, Afternoon, and Evening activity plan from 24-hour forecasts.
-    
-    Generates AI-powered daily schedule with 2 activities per time period, optimized
-    for air quality and weather conditions. Each activity includes recommended time
-    windows, reasons grounded in forecast data, precautions, and environmental context.
-    Plans are saved to database for staleness tracking.
-    
-    Args:
-        payload: PlannerRequest with session_id, coordinates, and optional focus notes
-        
-    Returns:
-        PlannerResponse with structured plan, metadata, and data sources
-        
-    Raises:
-        HTTPException: 502 if hourly forecast data is unavailable
-        
-    Example:
-        POST /api/planner/generate
-        {"session_id": "user123", "latitude": 28.6139, "longitude": 77.2090, ...}
-    """
+    """Build a Morning, Afternoon, and Evening plan backed by 24-hour forecasts."""
     context = await gather_environmental_context(
         session_id=payload.session_id,
         latitude=payload.latitude,
@@ -120,20 +90,7 @@ async def generate_daily_plan(payload: PlannerRequest):
 
 @router.get("/latest")
 async def get_latest_plan(session_id: str = Query(..., min_length=3, max_length=120)):
-    """Retrieve the most recent saved daily plan for a session.
-    
-    Returns the last generated daily plan including creation timestamp, location,
-    AQI standard, and complete plan content for review and staleness checking.
-    
-    Args:
-        session_id: User session identifier (3-120 characters)
-        
-    Returns:
-        Dictionary with plan_record containing latest plan or None if no plans exist
-        
-    Example:
-        GET /api/planner/latest?session_id=user123
-    """
+    """Retrieve the latest saved daily plan for a session."""
     latest = db_manager.get_latest_plan(session_id)
     return {"plan_record": latest}
 

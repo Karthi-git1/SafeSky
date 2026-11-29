@@ -1,15 +1,4 @@
-"""Real-data environmental alerts generator (no fake or repeated alerts).
-
-This module generates personalized air quality alerts based on:
-- Live AQI threshold crossings (general population and sensitive groups)
-- AQI worsening compared to previous session readings
-- 12-hour forecast spikes predicting significant pollution increases
-- Stale daily plans needing refresh due to time or standard changes
-
-All alerts are derived from actual Open-Meteo measurements and forecasts,
-never fabricated or repeated unnecessarily. Alert logic respects user
-profile (children, elderly) for sensitive group warnings.
-"""
+"""Real-data environmental alerts generator (no fake or repeated alerts)."""
 
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -27,20 +16,7 @@ def _check_worsened_alert(
     last_updated: str,
     source: str,
 ) -> Optional[AlertItem]:
-    """Return an alert if AQI severity worsened since the previous session observation.
-    
-    Args:
-        previous_reading: Last logged AQI reading with severity_level and category
-        current_sev: Current severity level (1-6)
-        current_cat: Current AQI category name
-        current_val: Current AQI numerical value
-        std_label: AQI standard label for messaging
-        last_updated: Timestamp of current reading
-        source: Data source identifier
-        
-    Returns:
-        AlertItem if conditions worsened, None otherwise
-    """
+    """Return an alert if AQI severity worsened since the previous session observation."""
     if not previous_reading:
         return None
     prev_sev = previous_reading.get("severity_level", 0)
@@ -65,21 +41,7 @@ def _check_current_pollution_alert(
     last_updated: str,
     source: str,
 ) -> Optional[AlertItem]:
-    """Return an alert when current pollution warrants general or sensitive-group caution.
-    
-    Triggers danger alerts for severity level 4+ (all population) and warning alerts
-    for severity level 3 when household has children or elderly members.
-    
-    Args:
-        active_cls: Active AQI classification with value, category, severity
-        profile: User profile with has_children and has_elderly flags
-        std_label: AQI standard label for messaging
-        last_updated: Timestamp of current reading
-        source: Data source identifier
-        
-    Returns:
-        AlertItem if threshold crossed, None otherwise
-    """
+    """Return an alert when current pollution warrants general or sensitive-group caution."""
     current_val = active_cls.get("value")
     current_sev = active_cls.get("severity_level", 0)
     current_cat = active_cls.get("category", "Unavailable")
@@ -118,23 +80,7 @@ def _check_forecast_spike_alert(
     standard: AqiStandard,
     now_iso: str,
 ) -> Optional[AlertItem]:
-    """Return an alert if the 12-hour hourly forecast predicts a significant AQI spike.
-    
-    Detects upcoming pollution increases by finding peak AQI in next 12 hours and
-    comparing to current level. Triggers if peak severity exceeds current severity
-    or peak value increases by 25+ points.
-    
-    Args:
-        forecast: Hourly forecast data with 24-hour projections
-        current_val: Current AQI value
-        current_sev: Current severity level (1-6)
-        std_label: AQI standard label for messaging
-        standard: AQI standard for classification
-        now_iso: ISO timestamp for alert
-        
-    Returns:
-        AlertItem if significant spike forecast, None otherwise
-    """
+    """Return an alert if the 12-hour hourly forecast predicts a significant AQI spike."""
     if not forecast or not forecast.get("hourly") or current_val is None:
         return None
     next_12 = forecast["hourly"][1:13]
@@ -174,21 +120,7 @@ def _check_plan_staleness_alert(
     std_label: str,
     now_iso: str,
 ) -> Optional[AlertItem]:
-    """Return a reminder alert if the user's saved plan is outdated or matches another scale.
-    
-    Triggers info-level reminder when saved plan is over 6 hours old or when user's
-    active AQI standard differs from the plan's standard, suggesting regeneration
-    for current conditions.
-    
-    Args:
-        latest_plan: Most recent saved plan with created_at and aqi_standard
-        standard: User's current active AQI standard
-        std_label: AQI standard label for messaging
-        now_iso: ISO timestamp for alert
-        
-    Returns:
-        AlertItem if plan needs refresh, None otherwise
-    """
+    """Return a reminder alert if the user's saved plan is outdated or matches another scale."""
     if not latest_plan:
         return None
     created_at = latest_plan.get("created_at")
@@ -226,28 +158,7 @@ def evaluate_alerts(
     latest_plan: Optional[Dict[str, Any]],
     standard: AqiStandard,
 ) -> List[AlertItem]:
-    """Generate non-redundant, real-data-driven notifications.
-    
-    Evaluates current conditions, forecast trends, user profile, and history to
-    generate actionable alerts. Each alert includes severity level (info, warning,
-    danger), descriptive message, transparent reason, and data source citation.
-    
-    Args:
-        air_quality: Current AQI and pollutant data with classification
-        forecast: Optional 24-hour hourly forecast for spike detection
-        profile: Optional user profile with family composition and preferences
-        previous_reading: Optional last logged AQI reading for comparison
-        latest_plan: Optional most recent saved daily plan for staleness check
-        standard: Active AQI standard (US_AQI or CPCB_AQI)
-        
-    Returns:
-        List of AlertItem objects (empty list if no alerts triggered)
-        
-    Example:
-        >>> alerts = evaluate_alerts(air_quality, forecast, profile, prev, plan, "US_AQI")
-        >>> [alert.title for alert in alerts]
-        ['Elevated Pollution Alert: Unhealthy', 'Forecasted Pollution Increase']
-    """
+    """Generate non-redundant, real-data-driven notifications."""
     now_iso = datetime.now(timezone.utc).isoformat()
     active_cls = air_quality.get("active_classification") or {}
     current_val = active_cls.get("value")

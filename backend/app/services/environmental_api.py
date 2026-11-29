@@ -43,7 +43,7 @@ class ExternalAPIError(Exception):
     """Raised when an upstream environmental or geocoding API fails."""
 
     def __init__(self, message: str, status_code: int = 502) -> None:
-        """Initialize the error with a safe user-facing message and HTTP status code."""
+        """Initialize the error with a safe message and HTTP status code."""
         super().__init__(message)
         self.status_code = status_code
 
@@ -85,7 +85,7 @@ def _get_http_client() -> httpx.AsyncClient:
 
 
 async def close_http_client() -> None:
-    """Close the shared HTTPX async client gracefully on shutdown."""
+    """Close the shared HTTPX async client gracefully on application shutdown."""
     global _shared_http_client
     if _shared_http_client is not None and not _shared_http_client.is_closed:
         await _shared_http_client.aclose()
@@ -194,7 +194,7 @@ def _parse_open_meteo_air_quality(
     longitude: float,
     standard: AqiStandard,
 ) -> Dict[str, Any]:
-    """Normalize Open-Meteo current air quality payload with strict US/CPCB scale separation."""
+    """Normalize Open-Meteo air quality payload with strict US/CPCB separation."""
     current = payload.get("current") or {}
     pm2_5 = current.get("pm2_5")
     pm10 = current.get("pm10")
@@ -207,13 +207,7 @@ def _parse_open_meteo_air_quality(
 
     us_class = classify_aqi("US_AQI", us_aqi=us_aqi)
     cpcb_class = classify_aqi(
-        "CPCB_AQI",
-        pm2_5=pm2_5,
-        pm10=pm10,
-        no2=no2,
-        so2=so2,
-        o3=o3,
-        co_ug_m3=co,
+        "CPCB_AQI", pm2_5=pm2_5, pm10=pm10, no2=no2, so2=so2, o3=o3, co_ug_m3=co
     )
     active_class = cpcb_class if standard == "CPCB_AQI" else us_class
     now_iso = datetime.now(timezone.utc).isoformat()
@@ -258,18 +252,7 @@ async def fetch_air_quality(
     params = {
         "latitude": latitude,
         "longitude": longitude,
-        "current": ",".join(
-            [
-                "us_aqi",
-                "european_aqi",
-                "pm10",
-                "pm2_5",
-                "carbon_monoxide",
-                "nitrogen_dioxide",
-                "sulphur_dioxide",
-                "ozone",
-            ]
-        ),
+        "current": "us_aqi,european_aqi,pm10,pm2_5,carbon_monoxide,nitrogen_dioxide,sulphur_dioxide,ozone",
         "timezone": "auto",
     }
 
@@ -290,7 +273,7 @@ async def fetch_air_quality(
 
 
 def _format_metno_symbol(symbol_code: Optional[str]) -> str:
-    """Translate MET Norway weather symbol codes into concise readable descriptions."""
+    """Translate MET Norway symbol identifiers into readable weather labels."""
     if not symbol_code:
         return "Live conditions available"
     base = symbol_code.split("_")[0].lower()
@@ -444,20 +427,18 @@ async def fetch_weather(latitude: float, longitude: float) -> Dict[str, Any]:
 
 
 def _find_forecast_start_index(times: List[str], hours: int) -> int:
-    """Locate the current UTC hour slot inside a forecast array safely."""
+    """Locate current UTC hour index safely inside hourly forecast timestamps."""
     start_idx = 0
     now_hour_prefix = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H")
     for idx, t in enumerate(times):
         if t.startswith(now_hour_prefix):
             start_idx = idx
             break
-    if start_idx + hours > len(times):
-        return 0
-    return start_idx
+    return 0 if start_idx + hours > len(times) else start_idx
 
 
 def _safe_series_val(series: Optional[List[Any]], index: int) -> Any:
-    """Safely index an hourly forecast series even if truncated."""
+    """Safely index an hourly forecast array without raising IndexError."""
     if not series or index >= len(series):
         return None
     return series[index]
@@ -471,7 +452,7 @@ def _build_hourly_forecast_points(
     start_idx: int,
     end_idx: int,
 ) -> List[Dict[str, Any]]:
-    """Build aligned hourly forecast records for charts and planners."""
+    """Build hourly trend records combining pollutants and weather forecast metrics."""
     points: List[Dict[str, Any]] = []
     for i in range(start_idx, end_idx):
         pm2_5 = _safe_series_val(aq_h.get("pm2_5"), i)
@@ -487,14 +468,7 @@ def _build_hourly_forecast_points(
             pm2_5=pm2_5, pm10=pm10, no2=no2, so2=so2, o3=o3, co_ug_m3=co
         )
         cls = classify_aqi(
-            standard,
-            us_aqi=us_aqi,
-            pm2_5=pm2_5,
-            pm10=pm10,
-            no2=no2,
-            so2=so2,
-            o3=o3,
-            co_ug_m3=co,
+            standard, us_aqi=us_aqi, pm2_5=pm2_5, pm10=pm10, no2=no2, so2=so2, o3=o3, co_ug_m3=co
         )
         points.append(
             {
@@ -546,12 +520,8 @@ async def fetch_air_quality_forecast(
     }
 
     aq_res, wx_res = await asyncio.gather(
-        _fetch_json_with_retry(
-            settings.open_meteo_air_quality_url, aq_params, "hourly air quality forecast"
-        ),
-        _fetch_json_with_retry(
-            settings.open_meteo_weather_url, wx_params, "hourly weather forecast", retries=0
-        ),
+        _fetch_json_with_retry(settings.open_meteo_air_quality_url, aq_params, "hourly air quality forecast"),
+        _fetch_json_with_retry(settings.open_meteo_weather_url, wx_params, "hourly weather forecast", retries=0),
         return_exceptions=True,
     )
 
@@ -561,21 +531,19 @@ async def fetch_air_quality_forecast(
             return stale
         raise ExternalAPIError("Unable to fetch hourly air quality forecast right now.") from aq_res
 
-    aq_payload = aq_res
-    wx_payload = wx_res if not isinstance(wx_res, Exception) else {}
-    aq_h = aq_payload.get("hourly") or {}
-    wx_h = wx_payload.get("hourly") or {}
+    aq_h = aq_res.get("hourly") or {}
+    wx_h = (wx_res if not isinstance(wx_res, Exception) else {}).get("hourly") or {}
     times = aq_h.get("time") or []
-
     start_idx = _find_forecast_start_index(times, hours)
-    end_idx = min(len(times), start_idx + hours)
-    points = _build_hourly_forecast_points(aq_h, wx_h, times, standard, start_idx, end_idx)
+    points = _build_hourly_forecast_points(
+        aq_h, wx_h, times, standard, start_idx, min(len(times), start_idx + hours)
+    )
 
     result = {
-        "latitude": aq_payload.get("latitude", latitude),
-        "longitude": aq_payload.get("longitude", longitude),
+        "latitude": aq_res.get("latitude", latitude),
+        "longitude": aq_res.get("longitude", longitude),
         "standard": standard,
-        "timezone": aq_payload.get("timezone", "UTC"),
+        "timezone": aq_res.get("timezone", "UTC"),
         "fetched_at": datetime.now(timezone.utc).isoformat(),
         "data_source": "Open-Meteo Air Quality & Weather APIs",
         "hourly": points,
@@ -586,6 +554,7 @@ async def fetch_air_quality_forecast(
 
 
 async def _search_nominatim(client: httpx.AsyncClient, query: str, limit: int) -> List[Dict[str, Any]]:
+    """Query OpenStreetMap Nominatim geocoding API for locality matches."""
     settings = get_settings()
     params = {
         "q": query,

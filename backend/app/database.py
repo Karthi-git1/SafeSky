@@ -26,6 +26,7 @@ class DatabaseManager:
     """Manages MongoDB Atlas collections, indexes, and fallback state."""
 
     def __init__(self) -> None:
+        """Initialize connection state and thread-safe in-memory fallback collections."""
         self._client: Optional[MongoClient] = None
         self._db: Optional[Database] = None
         self._connected: bool = False
@@ -43,14 +44,17 @@ class DatabaseManager:
 
     @property
     def is_connected(self) -> bool:
+        """Return True when MongoDB Atlas client is connected."""
         return self._connected and self._db is not None
 
     @property
     def storage_mode(self) -> str:
+        """Return active storage backend identifier ('mongodb_atlas' or 'in_memory_fallback')."""
         return "mongodb_atlas" if self.is_connected else "in_memory_fallback"
 
     @property
     def last_error(self) -> Optional[str]:
+        """Return the last MongoDB connection error message, if any."""
         return self._last_error
 
     def connect(self) -> bool:
@@ -85,7 +89,7 @@ class DatabaseManager:
             return False
 
     def close(self) -> None:
-        """Close the MongoDB client connection cleanly."""
+        """Close MongoDB Atlas client connections cleanly."""
         if self._client is not None:
             self._client.close()
             self._client = None
@@ -130,7 +134,7 @@ class DatabaseManager:
         )
 
     def upsert_user_profile(self, session_id: str, profile_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Insert or update a user's household profile for the given session."""
+        """Create or update non-sensitive household preferences for a session."""
         now = datetime.now(timezone.utc)
         doc = {
             **profile_data,
@@ -157,7 +161,7 @@ class DatabaseManager:
             return doc
 
     def get_user_profile(self, session_id: str) -> Optional[Dict[str, Any]]:
-        """Fetch stored profile preferences for a session, if present."""
+        """Retrieve stored user preferences for a session, or None if unset."""
         if self.is_connected and self._db is not None:
             return self._db.users.find_one({"session_id": session_id}, {"_id": 0})
         with self._lock:
@@ -167,7 +171,7 @@ class DatabaseManager:
         return None
 
     def get_conversation(self, session_id: str, conversation_id: Optional[str] = None) -> Dict[str, Any]:
-        """Retrieve chat conversation history for a session."""
+        """Return conversation history document for a session."""
         cid = conversation_id or f"conv_{session_id}"
         if self.is_connected and self._db is not None:
             doc = self._db.conversations.find_one(
@@ -186,7 +190,7 @@ class DatabaseManager:
     def append_conversation_messages(
         self, session_id: str, conversation_id: str, new_messages: List[Dict[str, Any]]
     ) -> None:
-        """Append new chat turns while keeping the latest 40 messages."""
+        """Append chat messages while bounding retained history to the latest 40 messages."""
         now = datetime.now(timezone.utc)
         if self.is_connected and self._db is not None:
             self._db.conversations.update_one(
@@ -217,7 +221,7 @@ class DatabaseManager:
             )
 
     def clear_conversation(self, session_id: str, conversation_id: Optional[str] = None) -> None:
-        """Delete conversation history for a session."""
+        """Remove stored messages for the given conversation."""
         cid = conversation_id or f"conv_{session_id}"
         if self.is_connected and self._db is not None:
             self._db.conversations.delete_one(
@@ -232,7 +236,7 @@ class DatabaseManager:
             ]
 
     def save_daily_plan(self, session_id: str, plan_doc: Dict[str, Any]) -> Dict[str, Any]:
-        """Persist a generated daily activity plan for the session."""
+        """Store a generated Smart Daily Plan for a session."""
         now = datetime.now(timezone.utc)
         record = {**plan_doc, "session_id": session_id, "created_at": now}
         if self.is_connected and self._db is not None:
@@ -244,7 +248,7 @@ class DatabaseManager:
         return record
 
     def get_latest_plan(self, session_id: str) -> Optional[Dict[str, Any]]:
-        """Return the most recent saved daily plan for a session."""
+        """Return the most recently saved Smart Daily Plan for a session."""
         if self.is_connected and self._db is not None:
             return self._db.saved_plans.find_one(
                 {"session_id": session_id},
@@ -256,7 +260,7 @@ class DatabaseManager:
             return dict(matches[-1]) if matches else None
 
     def log_pollution_reading(self, session_id: str, reading: Dict[str, Any]) -> None:
-        """Record a deduplicated air quality reading snapshot for trend alerts."""
+        """Log a deduplicated environmental observation for trend and alert checks."""
         now = datetime.now(timezone.utc)
         record = {**reading, "session_id": session_id, "recorded_at": now}
         if self.is_connected and self._db is not None:
@@ -279,7 +283,7 @@ class DatabaseManager:
             self._memory["pollution_history"] = self._memory["pollution_history"][-200:]
 
     def log_user_activity(self, session_id: str, activity: Dict[str, Any]) -> Dict[str, Any]:
-        """Store an emissions-impact calculation entry for a session."""
+        """Record an environmental impact commute calculation for a session."""
         now = datetime.now(timezone.utc)
         record = {**activity, "session_id": session_id, "created_at": now}
         if self.is_connected and self._db is not None:
@@ -291,7 +295,7 @@ class DatabaseManager:
         return record
 
     def get_history(self, session_id: str, limit: int = 20) -> Dict[str, Any]:
-        """Fetch recent pollution readings, commute impact logs, and saved plans."""
+        """Return recent pollution observations, activity logs, and saved daily plans."""
         if self.is_connected and self._db is not None:
             pollution = list(
                 self._db.pollution_history.find({"session_id": session_id}, {"_id": 0})

@@ -281,6 +281,40 @@ class TestProblemStatementAlignment:
         assert "Elevated Pollution Alert: Unhealthy" in titles
         assert "Daily Plan Update Recommended" in titles
 
+    def test_config_strips_trailing_slash_in_allowed_origins(self):
+        """Verify CORS origins strip trailing slashes to prevent browser preflight mismatches."""
+        from app.config import Settings
+
+        s = Settings(allowed_origins_raw="https://example.vercel.app/, http://localhost:5173/ ")
+        assert s.allowed_origins == ["https://example.vercel.app", "http://localhost:5173"]
+
+    def test_rate_limiter_enforces_429_when_limit_exceeded(self):
+        """Verify _enforce_rate_limit blocks requests once the per-minute quota is exceeded."""
+        from app.config import Settings
+        from app.main import _enforce_rate_limit, _request_windows
+
+        test_ip = "203.0.113.99"
+        _request_windows.pop(test_ip, None)
+        try:
+            strict = Settings(rate_limit_per_minute=2)
+            assert _enforce_rate_limit(test_ip, strict) is None
+            assert _enforce_rate_limit(test_ip, strict) is None
+            blocked = _enforce_rate_limit(test_ip, strict)
+            assert blocked is not None
+            assert blocked.status_code == 429
+        finally:
+            _request_windows.pop(test_ip, None)
+
+    def test_global_exception_handler_hides_internal_traceback(self):
+        """Verify unhandled exception handler returns generic error text without internals."""
+        import asyncio
+        from app.main import global_exception_handler
+
+        resp = asyncio.run(global_exception_handler(None, RuntimeError("secret_db_string")))
+        assert resp.status_code == 500
+        assert b"secret_db_string" not in resp.body
+        assert b"unexpected internal error" in resp.body
+
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

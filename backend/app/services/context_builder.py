@@ -1,15 +1,4 @@
-"""Shared environmental & user context builder for AI modules.
-
-This module assembles comprehensive environmental context for AI features:
-- Fetches live air quality, weather, and forecast data with caching
-- Records AQI observations to user history for alert generation
-- Sanitizes user profiles for AI consumption (strips internal IDs)
-- Builds compact hourly forecast summaries with cleanest/peak identification
-- Handles parallel async data fetching with graceful error accumulation
-
-All context gathering respects privacy (session-based, no authentication)
-and provides transparent data source attribution.
-"""
+"""Shared environmental & user context builder for AI modules."""
 
 import asyncio
 import logging
@@ -36,19 +25,7 @@ def record_air_quality_observation(
     standard: AqiStandard,
     air_quality: Dict[str, Any],
 ) -> None:
-    """Persist a compact air-quality observation for session trend & alert comparison.
-    
-    Logs AQI reading to user's pollution history for detecting worsening conditions,
-    sensitive group alerts, and historical trend analysis.
-    
-    Args:
-        session_id: User session identifier (skips recording if None)
-        latitude: Observation latitude coordinate
-        longitude: Observation longitude coordinate
-        location_name: Human-readable location name
-        standard: AQI standard used for classification
-        air_quality: Complete air quality response dictionary
-    """
+    """Persist a compact air-quality observation for session trend & alert comparison."""
     if not session_id:
         return
     active_cls = air_quality.get("active_classification") or {}
@@ -70,14 +47,7 @@ def record_air_quality_observation(
 
 
 def sanitize_profile_for_ai(profile: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """Strip internal/database identifiers and keep only relevant lifestyle preferences.
-    
-    Args:
-        profile: Raw user profile dictionary from database
-        
-    Returns:
-        Sanitized profile with only AI-relevant fields or None if no profile
-    """
+    """Strip internal/database identifiers and keep only relevant lifestyle preferences."""
     if not profile:
         return None
     fields = [
@@ -97,14 +67,7 @@ def sanitize_profile_for_ai(profile: Optional[Dict[str, Any]]) -> Optional[Dict[
 
 
 def _build_hourly_forecast_summary(forecast_data: Dict[str, Any]) -> Dict[str, Any]:
-    """Summarize 24h forecast into cleanest/peak slots and 3-hour samples.
-    
-    Args:
-        forecast_data: Full hourly forecast response with 24-hour array
-        
-    Returns:
-        Dictionary with cleanest_hour, peak_hour, and slots_3h (8 samples)
-    """
+    """Summarize 24h forecast into cleanest/peak slots and 3-hour samples."""
     hourly = forecast_data.get("hourly") or []
     sampled = [
         {
@@ -136,6 +99,44 @@ def _build_hourly_forecast_summary(forecast_data: Dict[str, Any]) -> Dict[str, A
     }
 
 
+async def _resolve_environmental_sources(
+    lat: float,
+    lon: float,
+    aqi_standard: AqiStandard,
+    include_forecast: bool,
+    prefer_cached: bool,
+) -> Dict[str, Any]:
+    """Fetch air quality, weather, and optional forecast, using cache when preferred."""
+    cached = (
+        get_cached_environmental_snapshot(lat, lon, standard=aqi_standard, hours=24)
+        if prefer_cached
+        else {}
+    )
+    aq_cached = cached.get("air_quality")
+    wx_cached = cached.get("weather")
+    fc_cached = cached.get("forecast")
+
+    task_map: Dict[str, Any] = {}
+    if aq_cached is None:
+        task_map["air_quality"] = fetch_air_quality(lat, lon, standard=aqi_standard)
+    if wx_cached is None:
+        task_map["weather"] = fetch_weather(lat, lon)
+    if include_forecast and fc_cached is None and not prefer_cached:
+        task_map["forecast"] = fetch_air_quality_forecast(lat, lon, standard=aqi_standard, hours=24)
+
+    fetched: Dict[str, Any] = {}
+    if task_map:
+        raw_results = await asyncio.gather(*task_map.values(), return_exceptions=True)
+        fetched = dict(zip(task_map.keys(), raw_results))
+
+    return {
+        "aq_cached": aq_cached,
+        "air_quality": aq_cached if aq_cached is not None else fetched.get("air_quality"),
+        "weather": wx_cached if wx_cached is not None else fetched.get("weather"),
+        "forecast": fc_cached if fc_cached is not None else fetched.get("forecast"),
+    }
+
+
 async def gather_environmental_context(
     session_id: str,
     latitude: Optional[float],
@@ -145,37 +146,7 @@ async def gather_environmental_context(
     include_forecast: bool = False,
     prefer_cached: bool = False,
 ) -> Dict[str, Any]:
-    """Assemble live air quality, weather, optional forecast, and profile context.
-    
-    Fetches or retrieves cached environmental data, optionally including 24-hour
-    forecast. Falls back to profile coordinates if not provided. Records air quality
-    observations to user history. Returns comprehensive context dictionary for AI.
-    
-    Args:
-        session_id: User session identifier for profile and history
-        latitude: Optional current latitude (uses profile default if None)
-        longitude: Optional current longitude (uses profile default if None)
-        location_name: Optional human-readable location name
-        aqi_standard: AQI standard to use (US_AQI or CPCB_AQI)
-        include_forecast: Whether to fetch 24-hour hourly forecast
-        prefer_cached: Whether to prefer cached data over live fetches
-        
-    Returns:
-        Dictionary containing:
-            - location_name: Resolved location identifier
-            - coordinates: Latitude/longitude dictionary or None
-            - active_aqi_standard: Active standard identifier
-            - user_profile: Sanitized user profile or None
-            - air_quality: Live AQI data or None if unavailable
-            - weather: Live weather data or None if unavailable
-            - hourly_forecast_summary: Forecast summary or None if not requested
-            - data_errors: List of error messages for unavailable data
-            
-    Example:
-        >>> context = await gather_environmental_context("user123", 28.6, 77.2, None, "CPCB_AQI", True)
-        >>> context["air_quality"]["active_classification"]["category"]
-        'Moderate'
-    """
+    """Assemble live air quality, weather, optional forecast, and profile context."""
     profile = db_manager.get_user_profile(session_id)
     lat = latitude if latitude is not None else (profile.get("latitude") if profile else None)
     lon = longitude if longitude is not None else (profile.get("longitude") if profile else None)
@@ -196,37 +167,17 @@ async def gather_environmental_context(
         context["data_errors"].append("No location coordinates selected yet.")
         return context
 
-    cached = (
-        get_cached_environmental_snapshot(lat, lon, standard=aqi_standard, hours=24)
-        if prefer_cached
-        else {}
+    sources = await _resolve_environmental_sources(
+        lat, lon, aqi_standard, include_forecast, prefer_cached
     )
 
-    aq_cached = cached.get("air_quality")
-    wx_cached = cached.get("weather")
-    fc_cached = cached.get("forecast")
-
-    task_map: Dict[str, Any] = {}
-    if aq_cached is None:
-        task_map["air_quality"] = fetch_air_quality(lat, lon, standard=aqi_standard)
-    if wx_cached is None:
-        task_map["weather"] = fetch_weather(lat, lon)
-    if include_forecast and fc_cached is None and not prefer_cached:
-        task_map["forecast"] = fetch_air_quality_forecast(lat, lon, standard=aqi_standard, hours=24)
-
-    fetched: Dict[str, Any] = {}
-    if task_map:
-        keys = list(task_map.keys())
-        raw_results = await asyncio.gather(*task_map.values(), return_exceptions=True)
-        fetched = dict(zip(keys, raw_results))
-
-    aq_result = aq_cached if aq_cached is not None else fetched.get("air_quality")
+    aq_result = sources["air_quality"]
     if isinstance(aq_result, Exception):
         logger.warning("Air quality context unavailable: %s", aq_result)
         context["data_errors"].append(f"Air quality unavailable: {aq_result}")
     elif aq_result is not None:
         context["air_quality"] = aq_result
-        if aq_cached is None:
+        if sources["aq_cached"] is None:
             record_air_quality_observation(
                 session_id=session_id,
                 latitude=lat,
@@ -236,7 +187,7 @@ async def gather_environmental_context(
                 air_quality=aq_result,
             )
 
-    wx_result = wx_cached if wx_cached is not None else fetched.get("weather")
+    wx_result = sources["weather"]
     if isinstance(wx_result, Exception):
         logger.warning("Weather context unavailable: %s", wx_result)
         context["data_errors"].append(f"Weather unavailable: {wx_result}")
@@ -244,7 +195,7 @@ async def gather_environmental_context(
         context["weather"] = wx_result
 
     if include_forecast:
-        fc_result = fc_cached if fc_cached is not None else fetched.get("forecast")
+        fc_result = sources["forecast"]
         if isinstance(fc_result, Exception):
             logger.warning("Forecast context unavailable: %s", fc_result)
             context["data_errors"].append(f"Forecast unavailable: {fc_result}")

@@ -217,3 +217,25 @@ def test_weather_falls_back_to_met_no_when_primary_fails(client):
         assert body["weather_condition"] == "Partly cloudy"
         assert body["apparent_temperature_c"] is not None
 
+
+def test_location_search_and_reverse_fallback(client):
+    om_hits = [{"name": "Tenkasi", "display_name": "Tenkasi, Tamil Nadu, India", "latitude": 8.96, "longitude": 77.31, "country": "India", "state": "Tamil Nadu", "city": "Tenkasi"}]
+    nom_hits = [{"name": "Tenkasi", "display_name": "Tenkasi, India", "latitude": 8.961, "longitude": 77.311, "country": "India", "state": "Tamil Nadu", "city": "Tenkasi"}]
+
+    with patch("app.services.environmental_api._search_open_meteo_geocoding", new=AsyncMock(return_value=om_hits)), patch(
+        "app.services.environmental_api._search_nominatim", new=AsyncMock(return_value=nom_hits)
+    ):
+        resp = client.get("/api/locations/search?q=Tenkasi")
+        assert resp.status_code == 200
+        items = resp.json()
+        assert len(items) == 1
+        assert items[0]["name"] == "Tenkasi"
+
+    import httpx
+    mock_client = AsyncMock()
+    mock_client.get = AsyncMock(side_effect=httpx.ConnectError("offline"))
+    with patch("app.services.environmental_api._get_http_client", return_value=mock_client):
+        rev = client.get("/api/locations/reverse?latitude=8.96&longitude=77.31")
+        assert rev.status_code == 200
+        assert rev.json()["name"] == "8.960, 77.310"
+

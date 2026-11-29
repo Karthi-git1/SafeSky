@@ -16,6 +16,7 @@ _ENV_CANDIDATES = (
 
 
 def _load_env_files(override: bool = False) -> None:
+    """Load environment variables from candidate .env files if present."""
     for env_candidate in _ENV_CANDIDATES:
         if env_candidate.exists():
             load_dotenv(env_candidate, override=override)
@@ -149,7 +150,7 @@ class Settings(BaseModel):
             List of allowed origin URLs
         """
         return [
-            origin.strip()
+            origin.strip().rstrip("/")
             for origin in self.allowed_origins_raw.split(",")
             if origin.strip()
         ]
@@ -185,6 +186,7 @@ _cached_env_mtime: float = -1.0
 
 
 def _current_env_mtime() -> float:
+    """Return the latest modification timestamp across candidate .env files."""
     mtimes = [p.stat().st_mtime for p in _ENV_CANDIDATES if p.exists()]
     return max(mtimes) if mtimes else 0.0
 

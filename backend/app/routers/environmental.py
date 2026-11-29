@@ -1,16 +1,4 @@
-"""Air quality, weather, forecast, and geocoding endpoints.
-
-This module provides RESTful API endpoints for:
-- Current air quality monitoring with both US EPA and Indian CPCB AQI standards
-- Real-time weather conditions with automatic provider fallback
-- 24-48 hour hourly air quality and weather forecasts
-- Global location search (cities, towns, villages)
-- Reverse geocoding for coordinate-to-location conversion
-- Comprehensive environment overview with parallel data fetching
-
-All endpoints include proper error handling, input validation, and automatic
-fallback mechanisms for maximum reliability.
-"""
+"""Air quality, weather, forecast, and geocoding endpoints."""
 
 import asyncio
 from typing import List, Literal, Optional
@@ -39,39 +27,13 @@ router = APIRouter(prefix="/api", tags=["Environmental Data"])
 
 @router.get("/environment/overview")
 async def get_environment_overview(
-    latitude: float = Query(..., ge=-90, le=90, description="Latitude coordinate (-90 to 90)"),
-    longitude: float = Query(..., ge=-180, le=180, description="Longitude coordinate (-180 to 180)"),
-    standard: Literal["US_AQI", "CPCB_AQI"] = Query("US_AQI", description="Air quality index standard"),
-    session_id: Optional[str] = Query(default=None, pattern=r"^[A-Za-z0-9_-]{3,120}$", description="User session identifier"),
-    location_name: Optional[str] = Query(default=None, max_length=200, description="Human-readable location name"),
+    latitude: float = Query(..., ge=-90, le=90),
+    longitude: float = Query(..., ge=-180, le=180),
+    standard: Literal["US_AQI", "CPCB_AQI"] = Query("US_AQI"),
+    session_id: Optional[str] = Query(default=None, pattern=r"^[A-Za-z0-9_-]{3,120}$"),
+    location_name: Optional[str] = Query(default=None, max_length=200),
 ):
-    """Fetch comprehensive environmental overview with parallel data fetching.
-    
-    This endpoint fetches air quality, weather, 24-hour forecast, and personalized
-    alerts in a single optimized request using parallel async calls. If a user
-    session is provided, the system records the observation and evaluates alerts
-    based on user profile and history.
-    
-    Args:
-        latitude: Latitude coordinate (-90 to 90 degrees)
-        longitude: Longitude coordinate (-180 to 180 degrees)
-        standard: AQI standard to use (US_AQI or CPCB_AQI)
-        session_id: Optional user session ID for personalized alerts
-        location_name: Optional human-readable location name
-        
-    Returns:
-        Dictionary containing:
-            - air_quality: Current AQI and pollutant levels (or None if unavailable)
-            - weather: Current weather conditions (or None if unavailable)
-            - forecast: 24-hour hourly forecast (or None if unavailable)
-            - alerts: List of personalized health alerts (empty if no session)
-            
-    Raises:
-        HTTPException: 502 if both air quality and weather APIs fail
-        
-    Example:
-        GET /api/environment/overview?latitude=40.7128&longitude=-74.0060&standard=US_AQI
-    """
+    """Fetch air quality, weather, 24h forecast, and alerts in one parallel call."""
     aq_res, wx_res, fc_res = await asyncio.gather(
         fetch_air_quality(latitude, longitude, standard=standard),
         fetch_weather(latitude, longitude),
@@ -127,34 +89,13 @@ async def get_environment_overview(
 
 @router.get("/air-quality", response_model=AirQualityResponse)
 async def get_air_quality(
-    latitude: float = Query(..., ge=-90, le=90, description="Latitude coordinate (-90 to 90)"),
-    longitude: float = Query(..., ge=-180, le=180, description="Longitude coordinate (-180 to 180)"),
-    standard: Literal["US_AQI", "CPCB_AQI"] = Query("US_AQI", description="Air quality index standard"),
-    session_id: Optional[str] = Query(default=None, pattern=r"^[A-Za-z0-9_-]{3,120}$", description="User session identifier"),
-    location_name: Optional[str] = Query(default=None, max_length=200, description="Location name for recording"),
+    latitude: float = Query(..., ge=-90, le=90),
+    longitude: float = Query(..., ge=-180, le=180),
+    standard: Literal["US_AQI", "CPCB_AQI"] = Query("US_AQI"),
+    session_id: Optional[str] = Query(default=None, pattern=r"^[A-Za-z0-9_-]{3,120}$"),
+    location_name: Optional[str] = Query(default=None, max_length=200),
 ):
-    """Fetch current air quality and pollutant levels for specified coordinates.
-    
-    Returns real-time air quality index (AQI) using either US EPA or Indian CPCB
-    standard, along with individual pollutant concentrations (PM2.5, PM10, O3,
-    NO2, SO2, CO). Optionally records the observation to user history.
-    
-    Args:
-        latitude: Latitude coordinate (-90 to 90 degrees)
-        longitude: Longitude coordinate (-180 to 180 degrees)
-        standard: AQI calculation standard (US_AQI or CPCB_AQI)
-        session_id: Optional session ID to record observation in user history
-        location_name: Optional name to associate with this observation
-        
-    Returns:
-        AirQualityResponse with AQI value, category, pollutant levels, and classifications
-        
-    Raises:
-        HTTPException: 502 if external air quality API is unavailable
-        
-    Example:
-        GET /api/air-quality?latitude=28.6139&longitude=77.2090&standard=CPCB_AQI
-    """
+    """Fetch current air quality metrics and record an observation if session_id is supplied."""
     try:
         data = await fetch_air_quality(latitude, longitude, standard=standard)
         record_air_quality_observation(
@@ -172,28 +113,10 @@ async def get_air_quality(
 
 @router.get("/weather", response_model=WeatherResponse)
 async def get_weather(
-    latitude: float = Query(..., ge=-90, le=90, description="Latitude coordinate (-90 to 90)"),
-    longitude: float = Query(..., ge=-180, le=180, description="Longitude coordinate (-180 to 180)"),
+    latitude: float = Query(..., ge=-90, le=90),
+    longitude: float = Query(..., ge=-180, le=180),
 ):
-    """Fetch current weather conditions with automatic backup provider fallback.
-    
-    Returns real-time weather data including temperature, humidity, wind speed,
-    and weather conditions. Uses connection pooling and automatic fallback for
-    maximum reliability.
-    
-    Args:
-        latitude: Latitude coordinate (-90 to 90 degrees)
-        longitude: Longitude coordinate (-180 to 180 degrees)
-        
-    Returns:
-        WeatherResponse with temperature, humidity, wind, and weather condition
-        
-    Raises:
-        HTTPException: 502 if weather API is unavailable
-        
-    Example:
-        GET /api/weather?latitude=51.5074&longitude=-0.1278
-    """
+    """Fetch current local weather metrics with automatic backup provider fallback."""
     try:
         return await fetch_weather(latitude, longitude)
     except ExternalAPIError as exc:
@@ -207,26 +130,7 @@ async def get_air_quality_forecast(
     standard: Literal["US_AQI", "CPCB_AQI"] = Query("US_AQI"),
     hours: int = Query(24, ge=6, le=48),
 ):
-    """Fetch hourly air quality and weather forecast for the next 24-48 hours.
-    
-    Returns hour-by-hour AQI predictions, pollutant levels, temperature, humidity,
-    and wind speed for optimal activity planning and pollution exposure management.
-    
-    Args:
-        latitude: Latitude coordinate (-90 to 90 degrees)
-        longitude: Longitude coordinate (-180 to 180 degrees)
-        standard: AQI calculation standard (US_AQI or CPCB_AQI)
-        hours: Forecast duration in hours (6 to 48, default 24)
-        
-    Returns:
-        AirQualityForecastResponse with hourly forecast array and metadata
-        
-    Raises:
-        HTTPException: 502 if forecast API is unavailable
-        
-    Example:
-        GET /api/air-quality/forecast?latitude=19.0760&longitude=72.8777&hours=48
-    """
+    """Fetch hourly air quality and weather forecast trend points."""
     try:
         return await fetch_air_quality_forecast(
             latitude, longitude, standard=standard, hours=hours
@@ -240,25 +144,7 @@ async def search_location_endpoint(
     q: str = Query(..., min_length=2, max_length=150),
     limit: int = Query(10, ge=1, le=15),
 ):
-    """Search for global cities, towns, and villages with automatic provider fallback.
-    
-    Uses GeoNames as primary source with OpenStreetMap Nominatim as backup to
-    provide worldwide location search with coordinates, country codes, and
-    population data where available.
-    
-    Args:
-        q: Search query string (minimum 2 characters)
-        limit: Maximum number of results to return (1 to 15, default 10)
-        
-    Returns:
-        List of LocationResult objects with name, coordinates, and metadata
-        
-    Raises:
-        HTTPException: 502 if both geocoding providers are unavailable
-        
-    Example:
-        GET /api/locations/search?q=Mumbai&limit=5
-    """
+    """Search global cities, towns, and villages using GeoNames and Nominatim."""
     try:
         return await search_locations(q, limit=limit)
     except ExternalAPIError as exc:
@@ -270,25 +156,6 @@ async def reverse_location_endpoint(
     latitude: float = Query(..., ge=-90, le=90),
     longitude: float = Query(..., ge=-180, le=180),
 ):
-    """Convert geographic coordinates into human-readable location names.
-    
-    Performs reverse geocoding to transform latitude/longitude coordinates into
-    readable location labels (neighborhood, city, district, country) using
-    OpenStreetMap Nominatim service.
-    
-    Args:
-        latitude: Latitude coordinate (-90 to 90 degrees)
-        longitude: Longitude coordinate (-180 to 180 degrees)
-        
-    Returns:
-        LocationResult with display name, coordinates, and location metadata
-        
-    Raises:
-        HTTPException: 502 if reverse geocoding service is unavailable
-        
-    Example:
-        GET /api/locations/reverse?latitude=40.7128&longitude=-74.0060
-        Returns: "New York, United States"
-    """
+    """Reverse-geocode latitude and longitude into a human-readable place name."""
     return await reverse_geocode(latitude, longitude)
 

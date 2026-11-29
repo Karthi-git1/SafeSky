@@ -1,15 +1,4 @@
-"""Sustainable Living suggestions route.
-
-This module provides AI-powered sustainable lifestyle alternatives:
-- Personalized low-emission habit suggestions based on user behavior
-- Clear distinction between exposure reduction and emission reduction
-- Practical steps, environmental benefits, and realistic limitations
-- Considers current air quality for activity timing recommendations
-- Never fabricates emission savings numbers (refers to Impact Tracker)
-
-All suggestions balance environmental impact with air quality exposure
-concerns, recognizing that sustainable choices must remain safe choices.
-"""
+"""Sustainable Living suggestions route."""
 
 from datetime import datetime, timezone
 from fastapi import APIRouter
@@ -29,23 +18,7 @@ router = APIRouter(prefix="/api/sustainable", tags=["Sustainable Living"])
 
 @router.post("/suggestions", response_model=SustainableResponse)
 async def get_sustainable_suggestions(payload: SustainableRequest):
-    """Generate personalized low-emission alternatives separating exposure from emissions.
-    
-    Creates AI-powered sustainable living suggestions tailored to user's current habits,
-    clearly distinguishing between reducing personal pollution exposure and reducing
-    community emissions. Provides practical steps, environmental benefits, and
-    realistic limitations including AQI-aware precautions.
-    
-    Args:
-        payload: SustainableRequest with session_id, habits, and optional context
-        
-    Returns:
-        SustainableResponse with AI-generated suggestions or error details if unavailable
-        
-    Example:
-        POST /api/sustainable/suggestions
-        {"session_id": "user123", "selected_habits": ["daily_car_commute"], ...}
-    """
+    """Suggest low-emission alternatives separating exposure from total emissions."""
     context = await gather_environmental_context(
         session_id=payload.session_id,
         latitude=payload.latitude,

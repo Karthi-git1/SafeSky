@@ -60,6 +60,18 @@ export default function AppShell({ children }) {
   const [geoLoading, setGeoLoading] = useState(false);
   const [geoError, setGeoError] = useState(null);
 
+  useEffect(() => {
+    if (!mobileOpen && !alertsOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setMobileOpen(false);
+        setAlertsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileOpen, alertsOpen]);
+
   const handleGeolocate = async () => {
     setGeoLoading(true);
     setGeoError(null);

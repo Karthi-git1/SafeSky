@@ -1,14 +1,4 @@
-"""Environmental Impact Tracker routes using verified backend formulas.
-
-This module provides transparent CO2e emission calculations for commute comparisons:
-- Exposes documented emission factor tables from UK DESNZ/DEFRA and US EPA
-- Calculates baseline, alternative, and avoided emissions deterministically
-- Supports multiple vehicle types, fuel types, and sustainable alternatives
-- Records calculations to user activity history for trend tracking
-- Never delegates numerical calculations to AI for maximum transparency
-
-All calculations use peer-reviewed emission factors and show complete assumptions.
-"""
+"""Environmental Impact Tracker routes using verified backend formulas."""
 
 from fastapi import APIRouter, HTTPException
 
@@ -25,21 +15,7 @@ router = APIRouter(prefix="/api/impact", tags=["Environmental Impact Tracker"])
 
 @router.get("/factors")
 async def get_emission_factors():
-    """Expose documented emission factor tables for UI transparency.
-    
-    Returns complete emission factor tables used by the calculator, including
-    vehicle factors (kg CO2e per vehicle-km) and alternative mode factors
-    (kg CO2e per passenger-km) with source documentation.
-    
-    Returns:
-        Dictionary containing:
-            - vehicle_factors_kg_co2e_per_vkm: Vehicle emission factors by type/fuel
-            - alternative_factors_kg_co2e_per_pkm: Alternative mode factors with notes
-            - sources: List of authoritative data sources (UK DESNZ/DEFRA, US EPA)
-            
-    Example:
-        GET /api/impact/factors
-    """
+    """Expose documented emission factor tables for UI transparency."""
     return {
         "vehicle_factors_kg_co2e_per_vkm": {
             f"{veh}:{fuel}": factor
@@ -58,27 +34,7 @@ async def get_emission_factors():
 
 @router.post("/calculate", response_model=ImpactCalculateResponse)
 async def calculate_impact(payload: ImpactCalculateRequest):
-    """Calculate deterministic baseline, alternative, and avoided CO2e commute emissions.
-    
-    Performs transparent emission calculations using documented factors from UK DESNZ/DEFRA
-    and US EPA, returning baseline emissions (current vehicle), alternative emissions
-    (sustainable mode), and avoided emissions (the difference). Optionally saves to
-    user activity history for tracking progress over time.
-    
-    Args:
-        payload: ImpactCalculateRequest with vehicle details, alternative mode, and options
-        
-    Returns:
-        ImpactCalculateResponse with daily/weekly/monthly emissions, reduction percentage,
-        assumptions, and data sources
-        
-    Raises:
-        HTTPException: 400 if vehicle/fuel combination or alternative mode is unsupported
-        
-    Example:
-        POST /api/impact/calculate
-        {"distance_km": 15, "vehicle_type": "car_small", "fuel_type": "petrol", ...}
-    """
+    """Compute verified baseline, alternative, and avoided CO2e commute emissions."""
     try:
         result = calculate_commute_impact(
             distance_km=payload.distance_km,

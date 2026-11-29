@@ -3,13 +3,19 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import LandingPage from '../pages/LandingPage';
+import DashboardPage from '../pages/DashboardPage';
+import ProfilePage from '../pages/ProfilePage';
 import ImpactTrackerPage from '../pages/ImpactTrackerPage';
 import AssistantPage from '../pages/AssistantPage';
+import AppShell from '../components/layout/AppShell';
+import OnboardingModal from '../components/layout/OnboardingModal';
 import AqiBadge from '../components/common/AqiBadge';
 import AqiGaugeRing from '../components/common/AqiGaugeRing';
 import PollutantPillMeters from '../components/common/PollutantPillMeters';
 import { SafeSkyProvider } from '../context/SafeSkyContext';
 import { safeSkyApi } from '../services/api';
+
+const ROUTER_FUTURE = { v7_startTransition: true, v7_relativeSplatPath: true };
 
 vi.mock('../services/api', () => ({
   extractApiError: (e, fb) => e?.message || fb,
@@ -40,6 +46,46 @@ vi.mock('../services/api', () => ({
     }),
     getForecast: vi.fn().mockResolvedValue({ hourly: [] }),
     getAlerts: vi.fn().mockResolvedValue([]),
+    getOverview: vi.fn().mockResolvedValue({
+      air_quality: {
+        latitude: 12.9716,
+        longitude: 77.5946,
+        last_updated: '2026-11-28T15:00',
+        data_source: 'Live Air Quality Feed',
+        active_classification: {
+          standard: 'US_AQI',
+          standard_label: 'US EPA AQI',
+          value: 58,
+          category: 'Moderate',
+          severity_level: 2,
+          health_guidance: 'Air quality is acceptable.',
+          dominant_pollutant: 'PM2.5',
+        },
+        pollutants: { pm2_5: 15.2, pm10: 28.4, ozone: 44.0, nitrogen_dioxide: 21.0, carbon_monoxide: 420.0, sulphur_dioxide: 3.1 },
+      },
+      weather: {
+        temperature_c: 25.0,
+        apparent_temperature_c: 26.1,
+        humidity_percent: 55,
+        wind_speed_kmh: 11.2,
+        wind_direction_deg: 90,
+        wind_direction_cardinal: 'E',
+        weather_condition: 'Partly cloudy',
+        last_updated: '2026-11-28T15:00',
+      },
+      forecast: { hourly: [] },
+      alerts: [],
+    }),
+    getRecommendations: vi.fn().mockResolvedValue({
+      ai_available: true,
+      interpretation: 'Air is acceptable today for normal outdoor plans.',
+      cards: [],
+    }),
+    getHistory: vi.fn().mockResolvedValue({ pollution_history: [], user_activities: [], saved_plans: [] }),
+    saveProfile: vi.fn().mockImplementation(async (payload) => ({
+      saved: true,
+      profile: { ...payload },
+    })),
     getChatHistory: vi.fn().mockResolvedValue({ messages: [] }),
     chatWithAssistant: vi.fn().mockResolvedValue({
       conversation_id: 'conv_1',
@@ -75,7 +121,7 @@ describe('SafeSky Frontend Components & Workflows', () => {
   it('renders Landing Page hero, mascot, and primary CTAs', () => {
     render(
       <SafeSkyProvider>
-        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <MemoryRouter future={ROUTER_FUTURE}>
           <LandingPage />
         </MemoryRouter>
       </SafeSkyProvider>
@@ -106,7 +152,7 @@ describe('SafeSky Frontend Components & Workflows', () => {
   it('submits Environmental Impact Tracker and displays calculated savings', async () => {
     render(
       <SafeSkyProvider>
-        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <MemoryRouter future={ROUTER_FUTURE}>
           <ImpactTrackerPage />
         </MemoryRouter>
       </SafeSkyProvider>
@@ -122,7 +168,7 @@ describe('SafeSky Frontend Components & Workflows', () => {
   it('sends a question in SafeSky AI Assistant and renders structured response', async () => {
     render(
       <SafeSkyProvider>
-        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <MemoryRouter future={ROUTER_FUTURE}>
           <AssistantPage />
         </MemoryRouter>
       </SafeSkyProvider>
@@ -169,6 +215,62 @@ describe('SafeSky Frontend Components & Workflows', () => {
     expect(screen.getByText('PM2.5')).toBeInTheDocument();
     expect(screen.getByText('12.4')).toBeInTheDocument();
     expect(screen.getByText('WHO ≤15')).toBeInTheDocument();
+  });
+
+  it('renders DashboardPage air quality ring, weather, and accessible pollutant bars', async () => {
+    render(
+      <SafeSkyProvider>
+        <MemoryRouter future={ROUTER_FUTURE}>
+          <AppShell>
+            <DashboardPage />
+          </AppShell>
+        </MemoryRouter>
+      </SafeSkyProvider>
+    );
+    await waitFor(() => {
+      expect(screen.getByText('58')).toBeInTheDocument();
+      expect(screen.getByText('25°C')).toBeInTheDocument();
+      expect(screen.getByText('Partly cloudy')).toBeInTheDocument();
+      expect(screen.getAllByRole('progressbar').length).toBeGreaterThanOrEqual(6);
+    });
+  });
+
+  it('saves household preferences in ProfilePage', async () => {
+    render(
+      <SafeSkyProvider>
+        <MemoryRouter future={ROUTER_FUTURE}>
+          <ProfilePage />
+        </MemoryRouter>
+      </SafeSkyProvider>
+    );
+    await waitFor(() => {
+      expect(safeSkyApi.getHistory).toHaveBeenCalled();
+    });
+    const nameInput = screen.getByLabelText(/Display Name/i);
+    fireEvent.change(nameInput, { target: { value: 'Karthika' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save Settings/i }));
+    await waitFor(() => {
+      expect(safeSkyApi.saveProfile).toHaveBeenCalled();
+      expect(screen.getByText(/Profile preferences saved/i)).toBeInTheDocument();
+    });
+  });
+
+  it('supports accessible OnboardingModal dialog and Escape dismissal', async () => {
+    render(
+      <SafeSkyProvider>
+        <MemoryRouter future={ROUTER_FUTURE}>
+          <LandingPage />
+          <OnboardingModal />
+        </MemoryRouter>
+      </SafeSkyProvider>
+    );
+    fireEvent.click(screen.getAllByRole('button', { name: /Get Started/i })[0]);
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
   });
 });
 

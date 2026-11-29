@@ -4,7 +4,7 @@ from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 import logging
 import time
-from typing import Deque, Dict
+from typing import Deque, Dict, Optional
 
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -42,6 +42,7 @@ logger = logging.getLogger("safesky.app")
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    """Manage database, HTTP, and AI client startup and graceful shutdown."""
     logger.info("Starting SafeSky API (%s)...", settings.app_env)
     db_manager.connect()
     yield
@@ -70,93 +71,72 @@ app.add_middleware(
 _request_windows: Dict[str, Deque[float]] = defaultdict(deque)
 
 
-@app.middleware("http")
-async def security_and_rate_limit_middleware(request: Request, call_next):
-    """Apply rate limiting and security headers to all requests.
-    
-    Rate Limiting:
-    - Tracks requests per client IP in a sliding 60-second window
-    - Limits to configured rate_limit_per_minute per IP
-    - Automatically cleans up stale IP entries to bound memory
-    - Enforces maximum tracked IPs to prevent memory exhaustion
-    
-    Security Headers:
-    - X-Content-Type-Options: nosniff (prevent MIME sniffing)
-    - X-Frame-Options: DENY (prevent clickjacking)
-    - X-XSS-Protection: 1; mode=block (enable XSS filter)
-    - Referrer-Policy: strict-origin-when-cross-origin
-    - Permissions-Policy: restrict camera, microphone, geolocation
-    - Strict-Transport-Security: HSTS for HTTPS (production only)
-    - Content-Security-Policy: CSP policy (production only)
-    """
-    if request.url.path != "/api/health" and settings.app_env != "test":
-        client_ip = request.client.host if request.client else "unknown"
-        now = time.monotonic()
-        window = _request_windows[client_ip]
-        
-        # Remove expired requests from window
-        while window and now - window[0] > RATE_LIMITER_WINDOW_SECONDS:
-            window.popleft()
+def _enforce_rate_limit(client_ip: str, runtime_settings) -> Optional[JSONResponse]:
+    """Enforce per-IP sliding-window rate limits with bounded memory cleanup."""
+    now = time.monotonic()
+    window = _request_windows[client_ip]
+    while window and now - window[0] > RATE_LIMITER_WINDOW_SECONDS:
+        window.popleft()
 
-        # Check rate limit
-        if len(window) >= settings.rate_limit_per_minute:
-            return JSONResponse(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                content={"detail": "Rate limit exceeded. Please wait a moment before sending more requests."},
-            )
+    if len(window) >= runtime_settings.rate_limit_per_minute:
+        return JSONResponse(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            content={"detail": "Rate limit exceeded. Please wait a moment before sending more requests."},
+        )
 
-        window.append(now)
-
-        # Bounded memory management
+    window.append(now)
+    if len(_request_windows) >= RATE_LIMITER_MAX_IPS:
+        cutoff_time = now - RATE_LIMITER_STALE_IP_TIMEOUT
+        stale_ips = [ip for ip, dq in _request_windows.items() if not dq or dq[-1] < cutoff_time]
+        for ip in stale_ips:
+            _request_windows.pop(ip, None)
         if len(_request_windows) >= RATE_LIMITER_MAX_IPS:
-            # Emergency cleanup: remove all stale entries
-            cutoff_time = now - RATE_LIMITER_STALE_IP_TIMEOUT
-            stale_ips = [
-                ip for ip, dq in _request_windows.items()
-                if not dq or (dq and dq[-1] < cutoff_time)
-            ]
-            for ip in stale_ips:
-                _request_windows.pop(ip, None)
-            
-            # If still at capacity after cleanup, service temporarily unavailable
-            if len(_request_windows) >= RATE_LIMITER_MAX_IPS:
-                logger.warning("Rate limiter at maximum capacity (%d IPs), rejecting new clients", RATE_LIMITER_MAX_IPS)
-                return JSONResponse(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    content={"detail": "Service temporarily at capacity. Please try again shortly."},
-                )
+            logger.warning("Rate limiter at maximum capacity (%d IPs), rejecting new clients", RATE_LIMITER_MAX_IPS)
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={"detail": "Service temporarily at capacity. Please try again shortly."},
+            )
+    elif len(_request_windows) > RATE_LIMITER_CLEANUP_THRESHOLD:
+        stale_ips = [ip for ip, dq in _request_windows.items() if not dq or now - dq[-1] > RATE_LIMITER_WINDOW_SECONDS]
+        for ip in stale_ips:
+            _request_windows.pop(ip, None)
+    return None
 
-        # Periodic cleanup at threshold
-        if len(_request_windows) > RATE_LIMITER_CLEANUP_THRESHOLD:
-            stale_ips = [
-                ip for ip, dq in _request_windows.items()
-                if not dq or now - dq[-1] > RATE_LIMITER_WINDOW_SECONDS
-            ]
-            for ip in stale_ips:
-                _request_windows.pop(ip, None)
 
-    response = await call_next(request)
-    
-    # Security headers for all responses
+def _apply_security_headers(response, runtime_settings) -> None:
+    """Attach standard HTTP security headers and production CSP/HSTS directives."""
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("X-XSS-Protection", "1; mode=block")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(self)")
-    
-    # Production-only strict security headers
-    if settings.app_env == "production":
+    if runtime_settings.app_env == "production":
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload")
         response.headers.setdefault(
             "Content-Security-Policy",
-            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://air-quality-api.open-meteo.com https://api.open-meteo.com https://nominatim.openstreetmap.org https://api.groq.com;"
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://air-quality-api.open-meteo.com https://api.open-meteo.com https://api.met.no https://nominatim.openstreetmap.org https://api.groq.com;",
         )
-    
+
+
+@app.middleware("http")
+async def security_and_rate_limit_middleware(request: Request, call_next):
+    """Apply sliding-window rate limiting and standard security response headers."""
+    runtime_settings = get_settings()
+    if request.url.path != "/api/health" and runtime_settings.app_env != "test":
+        client_ip = request.client.host if request.client else "unknown"
+        blocked = _enforce_rate_limit(client_ip, runtime_settings)
+        if blocked is not None:
+            _apply_security_headers(blocked, runtime_settings)
+            return blocked
+
+    response = await call_next(request)
+    _apply_security_headers(response, runtime_settings)
     return response
 
 
 @app.exception_handler(Exception)
 async def global_exception_handler(_: Request, exc: Exception):
+    """Return safe generic error responses without exposing stack traces."""
     logger.exception("Unhandled server exception: %s", exc)
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
