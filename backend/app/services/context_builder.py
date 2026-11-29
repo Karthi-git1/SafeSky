@@ -1,4 +1,15 @@
-"""Shared environmental & user context builder for AI modules."""
+"""Shared environmental & user context builder for AI modules.
+
+This module assembles comprehensive environmental context for AI features:
+- Fetches live air quality, weather, and forecast data with caching
+- Records AQI observations to user history for alert generation
+- Sanitizes user profiles for AI consumption (strips internal IDs)
+- Builds compact hourly forecast summaries with cleanest/peak identification
+- Handles parallel async data fetching with graceful error accumulation
+
+All context gathering respects privacy (session-based, no authentication)
+and provides transparent data source attribution.
+"""
 
 import asyncio
 import logging
@@ -25,7 +36,19 @@ def record_air_quality_observation(
     standard: AqiStandard,
     air_quality: Dict[str, Any],
 ) -> None:
-    """Persist a compact air-quality observation for session trend & alert comparison."""
+    """Persist a compact air-quality observation for session trend & alert comparison.
+    
+    Logs AQI reading to user's pollution history for detecting worsening conditions,
+    sensitive group alerts, and historical trend analysis.
+    
+    Args:
+        session_id: User session identifier (skips recording if None)
+        latitude: Observation latitude coordinate
+        longitude: Observation longitude coordinate
+        location_name: Human-readable location name
+        standard: AQI standard used for classification
+        air_quality: Complete air quality response dictionary
+    """
     if not session_id:
         return
     active_cls = air_quality.get("active_classification") or {}
@@ -47,7 +70,14 @@ def record_air_quality_observation(
 
 
 def sanitize_profile_for_ai(profile: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """Strip internal/database identifiers and keep only relevant lifestyle preferences."""
+    """Strip internal/database identifiers and keep only relevant lifestyle preferences.
+    
+    Args:
+        profile: Raw user profile dictionary from database
+        
+    Returns:
+        Sanitized profile with only AI-relevant fields or None if no profile
+    """
     if not profile:
         return None
     fields = [
@@ -67,7 +97,14 @@ def sanitize_profile_for_ai(profile: Optional[Dict[str, Any]]) -> Optional[Dict[
 
 
 def _build_hourly_forecast_summary(forecast_data: Dict[str, Any]) -> Dict[str, Any]:
-    """Summarize 24h forecast into cleanest/peak slots and 3-hour samples."""
+    """Summarize 24h forecast into cleanest/peak slots and 3-hour samples.
+    
+    Args:
+        forecast_data: Full hourly forecast response with 24-hour array
+        
+    Returns:
+        Dictionary with cleanest_hour, peak_hour, and slots_3h (8 samples)
+    """
     hourly = forecast_data.get("hourly") or []
     sampled = [
         {
@@ -108,7 +145,37 @@ async def gather_environmental_context(
     include_forecast: bool = False,
     prefer_cached: bool = False,
 ) -> Dict[str, Any]:
-    """Assemble live air quality, weather, optional forecast, and profile context."""
+    """Assemble live air quality, weather, optional forecast, and profile context.
+    
+    Fetches or retrieves cached environmental data, optionally including 24-hour
+    forecast. Falls back to profile coordinates if not provided. Records air quality
+    observations to user history. Returns comprehensive context dictionary for AI.
+    
+    Args:
+        session_id: User session identifier for profile and history
+        latitude: Optional current latitude (uses profile default if None)
+        longitude: Optional current longitude (uses profile default if None)
+        location_name: Optional human-readable location name
+        aqi_standard: AQI standard to use (US_AQI or CPCB_AQI)
+        include_forecast: Whether to fetch 24-hour hourly forecast
+        prefer_cached: Whether to prefer cached data over live fetches
+        
+    Returns:
+        Dictionary containing:
+            - location_name: Resolved location identifier
+            - coordinates: Latitude/longitude dictionary or None
+            - active_aqi_standard: Active standard identifier
+            - user_profile: Sanitized user profile or None
+            - air_quality: Live AQI data or None if unavailable
+            - weather: Live weather data or None if unavailable
+            - hourly_forecast_summary: Forecast summary or None if not requested
+            - data_errors: List of error messages for unavailable data
+            
+    Example:
+        >>> context = await gather_environmental_context("user123", 28.6, 77.2, None, "CPCB_AQI", True)
+        >>> context["air_quality"]["active_classification"]["category"]
+        'Moderate'
+    """
     profile = db_manager.get_user_profile(session_id)
     lat = latitude if latitude is not None else (profile.get("latitude") if profile else None)
     lon = longitude if longitude is not None else (profile.get("longitude") if profile else None)

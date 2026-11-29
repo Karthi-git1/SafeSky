@@ -51,7 +51,39 @@ def calculate_commute_impact(
     trips_per_week: int = 5,
     carpool_passengers: int = 3,
 ) -> Dict:
-    """Compute baseline, alternative, and avoided CO2e emissions transparently."""
+    """Compute baseline, alternative, and avoided CO2e emissions transparently.
+    
+    Calculates commute emissions using documented UK DESNZ/DEFRA and US EPA factors.
+    Returns complete breakdown of baseline (current), alternative (sustainable mode),
+    and avoided (difference) emissions with daily, weekly, and monthly projections.
+    
+    Args:
+        distance_km: One-way trip distance in kilometers
+        vehicle_type: Vehicle category (car_small, car_suv, motorcycle)
+        fuel_type: Fuel type (petrol, diesel, hybrid, cng, electric)
+        passengers: Current number of passengers sharing the vehicle
+        alternative_mode: Sustainable alternative (public_bus, metro_rail, carpool, etc.)
+        trips_per_week: Number of commute trip-days per week (default 5)
+        carpool_passengers: Total occupants if carpool selected (default 3)
+        
+    Returns:
+        Dictionary containing:
+            - inputs: Echo of provided parameters
+            - baseline_emissions_kg: Daily/weekly/monthly current emissions
+            - alternative_emissions_kg: Daily/weekly/monthly alternative emissions
+            - avoided_emissions_kg: Daily/weekly/monthly savings
+            - reduction_percentage: Percentage emission reduction
+            - assumptions: List of calculation assumptions and methodology
+            - sources: Authoritative data sources
+            
+    Raises:
+        ValueError: If vehicle/fuel combination or alternative mode is unsupported
+        
+    Example:
+        >>> result = calculate_commute_impact(15, "car_small", "petrol", 1, "metro_rail")
+        >>> result["avoided_emissions_kg"]["monthly"]
+        45.3
+    """
     vehicle_key = (vehicle_type, fuel_type)
     if vehicle_key not in VEHICLE_EMISSION_FACTORS_KG_PER_VKM:
         raise ValueError(

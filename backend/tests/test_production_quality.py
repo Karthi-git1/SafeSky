@@ -244,6 +244,43 @@ class TestProblemStatementAlignment:
         # Hit rate should be a percentage
         assert 0 <= data["hit_rate_percent"] <= 100
 
+    def test_env_example_contains_no_real_secrets(self):
+        """Verify template .env.example never ships live API keys or DB passwords."""
+        from pathlib import Path
+
+        env_example = Path(__file__).resolve().parents[2] / ".env.example"
+        content = env_example.read_text(encoding="utf-8")
+        assert "gsk_" not in content
+        assert "your_groq_api_key_here" in content
+        assert "<username>" in content and "<password>" in content
+
+    def test_alerts_helper_detects_worsening_and_stale_plan(self):
+        """Verify decomposed alert rules catch worsening AQI and stale plans."""
+        from datetime import datetime, timedelta, timezone
+        from app.services.alerts_service import evaluate_alerts
+
+        aq = {
+            "last_updated": "2026-11-29T12:00",
+            "data_source": "Live Air Quality Feed",
+            "active_classification": {
+                "standard_label": "US EPA AQI",
+                "value": 160,
+                "severity_level": 4,
+                "category": "Unhealthy",
+                "health_guidance": "Limit prolonged outdoor exertion.",
+            },
+        }
+        prev = {"severity_level": 2, "category": "Moderate"}
+        stale_plan = {
+            "created_at": datetime.now(timezone.utc) - timedelta(hours=8),
+            "aqi_standard": "CPCB_AQI",
+        }
+        alerts = evaluate_alerts(aq, None, {"has_children": True}, prev, stale_plan, "US_AQI")
+        titles = {a.title for a in alerts}
+        assert "Air Quality Category Worsened" in titles
+        assert "Elevated Pollution Alert: Unhealthy" in titles
+        assert "Daily Plan Update Recommended" in titles
+
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

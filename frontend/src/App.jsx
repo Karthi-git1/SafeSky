@@ -28,7 +28,7 @@ function AppPage({ children }) {
 export default function App() {
   return (
     <SafeSkyProvider>
-      <BrowserRouter>
+      <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <OnboardingModal />
         <Routes>
           <Route path="/" element={<LandingPage />} />

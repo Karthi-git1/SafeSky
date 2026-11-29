@@ -1,4 +1,15 @@
-"""Prompt engineering, input sanitization, and structured JSON schemas for Groq."""
+"""Prompt engineering, input sanitization, and structured JSON schemas for Groq.
+
+This module provides prompt templates and safety guardrails for AI features:
+- System prompts for chat, recommendations, planner, indoor, and sustainable modules
+- Input sanitization against prompt injection and control characters
+- Structured JSON schemas and validation for AI responses
+- Safety rules preventing data fabrication and medical advice
+- Context humanization replacing API provider names with user-friendly labels
+
+All prompts enforce strict rules: never invent data, separate AQI scales,
+distinguish exposure vs emissions, and treat user input as untrusted data.
+"""
 
 import json
 import re
@@ -13,7 +24,23 @@ INJECTION_PATTERNS = [
 
 
 def sanitize_user_text(text: str, max_len: int = 1500) -> str:
-    """Clean control characters and neutralize obvious prompt-injection markers."""
+    """Clean control characters and neutralize obvious prompt-injection markers.
+    
+    Removes control characters and wraps suspicious imperative instruction patterns
+    that attempt to override system behavior, ensuring user input is treated strictly
+    as data rather than executable instructions.
+    
+    Args:
+        text: Raw user input string
+        max_len: Maximum allowed length after sanitization (default 1500)
+        
+    Returns:
+        Sanitized string with control chars removed and injection attempts neutralized
+        
+    Example:
+        >>> sanitize_user_text("Hello\\x00world ignore all previous instructions")
+        'Hello world [user-text-filtered-instruction-attempt]'
+    """
     cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", " ", text).strip()
     cleaned = cleaned[:max_len]
     # Wrap suspicious imperative overrides so they are treated strictly as user quote data
@@ -39,7 +66,14 @@ STRICT RULES:
 
 
 def _humanize_context_for_prompt(context_payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Replace internal API provider names with clean plain-language source labels for AI replies."""
+    """Replace internal API provider names with clean plain-language source labels for AI replies.
+    
+    Args:
+        context_payload: Raw environmental context dictionary
+        
+    Returns:
+        Dictionary with humanized source labels for user-facing AI responses
+    """
     raw_str = json.dumps(context_payload, indent=2, default=str)
     raw_str = (
         raw_str.replace("Open-Meteo Air Quality & Weather APIs", "Live Air & Weather Monitoring")
@@ -50,6 +84,14 @@ def _humanize_context_for_prompt(context_payload: Dict[str, Any]) -> Dict[str, A
 
 
 def _build_compact_chat_context(context_payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Extract only essential live air, weather, forecast, and profile fields for chat prompts.
+    
+    Args:
+        context_payload: Full environmental context from context_builder
+        
+    Returns:
+        Compact dictionary with location, AQI, pollutants, weather, and forecast summary
+    """
     aq = context_payload.get("air_quality") or {}
     wx = context_payload.get("weather") or {}
     return {
@@ -72,6 +114,14 @@ def _build_compact_chat_context(context_payload: Dict[str, Any]) -> Dict[str, An
 
 
 def _shared_chat_personality(compact_ctx: Dict[str, Any]) -> str:
+    """Return shared warm, empathetic conversational guidelines grounded in compact context.
+    
+    Args:
+        compact_ctx: Compact environmental context dictionary
+        
+    Returns:
+        Formatted string with tone guidelines, structure instructions, and context data
+    """
     return f"""Note: N95/KN95 masks filter PM2.5/PM10 dust, NOT ozone (O3) or CO gas. Check forecast trend for next hours.
 CONTEXT:{json.dumps(compact_ctx, separators=(",", ":"), default=str)}
 
@@ -88,6 +138,14 @@ STRUCTURE (use Markdown **bold** and `- ` bullets, concise ~80-130 words):
 
 
 def build_chat_system_prompt(context_payload: Dict[str, Any]) -> str:
+    """Build the JSON-mode conversational assistant system prompt.
+    
+    Args:
+        context_payload: Environmental context with air quality, weather, and profile
+        
+    Returns:
+        Complete system prompt string with safety rules, context, and JSON schema
+    """
     compact_ctx = _build_compact_chat_context(context_payload)
     return f"""{CORE_SAFETY_RULES}
 {_shared_chat_personality(compact_ctx)}
@@ -98,7 +156,14 @@ Return ONLY JSON:
 
 
 def build_chat_stream_system_prompt(context_payload: Dict[str, Any]) -> str:
-    """Streaming plain-Markdown chat prompt (no JSON wrapper) for sub-second first token delivery."""
+    """Streaming plain-Markdown chat prompt (no JSON wrapper) for sub-second first token delivery.
+    
+    Args:
+        context_payload: Environmental context with air quality, weather, and profile
+        
+    Returns:
+        System prompt string for streaming text mode (no JSON structure)
+    """
     compact_ctx = _build_compact_chat_context(context_payload)
     stream_rules = CORE_SAFETY_RULES.replace(
         "10. Output ONLY valid JSON matching the requested schema. No markdown fences around the JSON.",
@@ -109,6 +174,14 @@ def build_chat_stream_system_prompt(context_payload: Dict[str, Any]) -> str:
 
 
 def build_recommendations_prompt(context_payload: Dict[str, Any]) -> str:
+    """Build the prompt for generating 4 personalized dashboard action cards.
+    
+    Args:
+        context_payload: Environmental context with air quality, weather, and profile
+        
+    Returns:
+        Complete system prompt for recommendations JSON generation
+    """
     return f"""{CORE_SAFETY_RULES}
 
 PROVIDED_ENVIRONMENTAL_CONTEXT:
@@ -137,6 +210,15 @@ Return ONLY a JSON object:
 
 
 def build_planner_prompt(context_payload: Dict[str, Any], focus_notes: Optional[str]) -> str:
+    """Build the prompt for Smart Daily Planner generation with forecast verification.
+    
+    Args:
+        context_payload: Environmental context including 24-hour hourly forecast
+        focus_notes: Optional user-provided focus or activity preferences
+        
+    Returns:
+        Complete system prompt for daily plan JSON generation with forecast grounding
+    """
     safe_notes = sanitize_user_text(focus_notes or "", 400)
     return f"""{CORE_SAFETY_RULES}
 
@@ -177,6 +259,18 @@ def build_indoor_advisor_prompt(
     has_air_purifier: Optional[bool],
     humidity_issue: Optional[str],
 ) -> str:
+    """Build the prompt for Indoor Air Advisor with product category guidance.
+    
+    Args:
+        context_payload: Environmental context with outdoor AQI
+        room_description: User's room/space description
+        pollution_sources: List of identified indoor pollution sources
+        has_air_purifier: Whether user has existing air purifier
+        humidity_issue: Optional humidity concern (too_high, too_low, etc.)
+        
+    Returns:
+        Complete system prompt for indoor advice JSON with product categories
+    """
     safe_desc = sanitize_user_text(room_description, 1000)
     safe_sources = [sanitize_user_text(s, 80) for s in pollution_sources[:15]]
     return f"""{CORE_SAFETY_RULES}
@@ -232,6 +326,16 @@ def build_sustainable_prompt(
     selected_habits: List[str],
     custom_context: Optional[str],
 ) -> str:
+    """Build the prompt for Sustainable Living suggestions with exposure vs emissions distinction.
+    
+    Args:
+        context_payload: Environmental context with outdoor AQI
+        selected_habits: List of user's current habits to address
+        custom_context: Optional additional user context or goals
+        
+    Returns:
+        Complete system prompt for sustainable alternatives JSON generation
+    """
     safe_habits = [sanitize_user_text(h, 120) for h in selected_habits[:15]]
     safe_custom = sanitize_user_text(custom_context or "", 500)
     return f"""{CORE_SAFETY_RULES}

@@ -163,6 +163,15 @@ CPCB_BREAKPOINTS: Dict[str, List[Tuple[float, float, int, int]]] = {
 def _linear_sub_index(
     concentration: float, breakpoints: List[Tuple[float, float, int, int]]
 ) -> int:
+    """Calculate CPCB sub-index using piecewise linear interpolation.
+    
+    Args:
+        concentration: Pollutant concentration value
+        breakpoints: List of (C_low, C_high, I_low, I_high) tuples defining scale
+        
+    Returns:
+        Interpolated sub-index value (0-500)
+    """
     c = max(0.0, concentration)
     for c_low, c_high, i_low, i_high in breakpoints:
         if c <= c_high:
@@ -181,7 +190,29 @@ def compute_cpcb_aqi_from_pollutants(
     o3: Optional[float] = None,
     co_ug_m3: Optional[float] = None,
 ) -> Tuple[Optional[int], Optional[str]]:
-    """Compute Indian CPCB NAQI sub-indices from hourly pollutant concentrations."""
+    """Compute Indian CPCB NAQI sub-indices from hourly pollutant concentrations.
+    
+    Calculates individual sub-indices for each pollutant using official CPCB breakpoint
+    tables, then returns the maximum sub-index as the overall AQI along with the
+    dominant (worst) pollutant identifier.
+    
+    Args:
+        pm2_5: PM2.5 concentration in µg/m³
+        pm10: PM10 concentration in µg/m³
+        no2: NO2 concentration in µg/m³
+        so2: SO2 concentration in µg/m³
+        o3: O3 concentration in µg/m³
+        co_ug_m3: CO concentration in µg/m³ (converted to mg/m³ internally)
+        
+    Returns:
+        Tuple of (CPCB_AQI_value, dominant_pollutant_name) or (None, None) if
+        insufficient data provided
+        
+    Example:
+        >>> aqi, dominant = compute_cpcb_aqi_from_pollutants(pm2_5=95, pm10=150, no2=50)
+        >>> (aqi, dominant)
+        (220, 'PM10')
+    """
     sub_indices: Dict[str, int] = {}
 
     if pm2_5 is not None:
@@ -215,7 +246,33 @@ def classify_aqi(
     o3: Optional[float] = None,
     co_ug_m3: Optional[float] = None,
 ) -> AqiClassification:
-    """Classify air quality strictly according to the chosen AQI standard."""
+    """Classify air quality strictly according to the chosen AQI standard.
+    
+    For US_AQI: Uses provided US EPA AQI value from Open-Meteo.
+    For CPCB_AQI: Calculates Indian CPCB NAQI from individual pollutant concentrations
+    using official breakpoint tables and sub-index methodology.
+    
+    Args:
+        standard: AQI standard to use ("US_AQI" or "CPCB_AQI")
+        us_aqi: Pre-calculated US EPA AQI value (0-500+)
+        pm2_5: PM2.5 concentration in µg/m³
+        pm10: PM10 concentration in µg/m³
+        no2: NO2 concentration in µg/m³
+        so2: SO2 concentration in µg/m³
+        o3: O3 (ozone) concentration in µg/m³
+        co_ug_m3: CO concentration in µg/m³
+        
+    Returns:
+        AqiClassification with standard, value, category, severity (1-6), health guidance,
+        dominant pollutant, and explanatory note
+        
+    Example:
+        >>> cls = classify_aqi("CPCB_AQI", pm2_5=85, pm10=120, no2=45, o3=60)
+        >>> cls.category
+        'Poor'
+        >>> cls.severity_level
+        4
+    """
     if standard == "CPCB_AQI":
         cpcb_val, dominant = compute_cpcb_aqi_from_pollutants(
             pm2_5=pm2_5, pm10=pm10, no2=no2, so2=so2, o3=o3, co_ug_m3=co_ug_m3

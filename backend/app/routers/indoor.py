@@ -1,4 +1,15 @@
-"""Indoor Air Advisor and Product Guidance routes."""
+"""Indoor Air Advisor and Product Guidance routes.
+
+This module provides AI-powered indoor air quality guidance:
+- Tailored ventilation strategies based on outdoor AQI vs indoor sources
+- Practical action items for cooking, dust, smoke, and humidity management
+- Realistic limitations of indoor plants (not a replacement for filtration)
+- Product category guidance with specifications and buying criteria
+- Never invents brand names, prices, or fake product recommendations
+
+All guidance emphasizes source control, proper ventilation timing, and
+mechanical filtration over unproven approaches.
+"""
 
 from datetime import datetime, timezone
 from fastapi import APIRouter
@@ -19,6 +30,23 @@ router = APIRouter(prefix="/api/indoor", tags=["Indoor Air Advisor"])
 
 @router.post("/advice", response_model=IndoorAdviceResponse)
 async def get_indoor_advice(payload: IndoorAdviceRequest):
+    """Generate tailored indoor air quality guidance and unbiased product criteria.
+    
+    Creates personalized indoor air advice considering outdoor AQI, indoor pollution
+    sources, room characteristics, and existing equipment. Provides ventilation timing
+    recommendations, practical action items, plant limitations, and product category
+    guidance with specifications (never fake brands or prices).
+    
+    Args:
+        payload: IndoorAdviceRequest with room details, pollution sources, and equipment
+        
+    Returns:
+        IndoorAdviceResponse with AI-generated guidance or error details if unavailable
+        
+    Example:
+        POST /api/indoor/advice
+        {"session_id": "user123", "room_description": "Kitchen with gas stove", ...}
+    """
     context = await gather_environmental_context(
         session_id=payload.session_id,
         latitude=payload.latitude,

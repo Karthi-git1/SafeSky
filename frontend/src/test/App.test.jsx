@@ -75,7 +75,7 @@ describe('SafeSky Frontend Components & Workflows', () => {
   it('renders Landing Page hero, mascot, and primary CTAs', () => {
     render(
       <SafeSkyProvider>
-        <MemoryRouter>
+        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <LandingPage />
         </MemoryRouter>
       </SafeSkyProvider>
@@ -106,7 +106,7 @@ describe('SafeSky Frontend Components & Workflows', () => {
   it('submits Environmental Impact Tracker and displays calculated savings', async () => {
     render(
       <SafeSkyProvider>
-        <MemoryRouter>
+        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <ImpactTrackerPage />
         </MemoryRouter>
       </SafeSkyProvider>
@@ -122,7 +122,7 @@ describe('SafeSky Frontend Components & Workflows', () => {
   it('sends a question in SafeSky AI Assistant and renders structured response', async () => {
     render(
       <SafeSkyProvider>
-        <MemoryRouter>
+        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <AssistantPage />
         </MemoryRouter>
       </SafeSkyProvider>

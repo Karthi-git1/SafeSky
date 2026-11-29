@@ -1,4 +1,15 @@
-"""SafeSky AI Assistant chat and personalized recommendation routes."""
+"""SafeSky AI Assistant chat and personalized recommendation routes.
+
+This module provides conversational AI capabilities powered by Groq LLM:
+- Context-aware chat with streaming and JSON-structured responses
+- Personalized dashboard recommendation cards based on live air quality
+- Conversation history management with session-based persistence
+- Automatic environmental context gathering and caching
+- Graceful AI service degradation with honest fallback messaging
+
+All endpoints maintain strict safety guardrails against prompt injection and
+data fabrication, ensuring scientifically grounded air quality guidance.
+"""
 
 import json
 from datetime import datetime, timezone
@@ -29,6 +40,17 @@ router = APIRouter(prefix="/api/assistant", tags=["SafeSky AI Assistant"])
 
 
 def _build_chat_history(session_id: str, conv_id: str, safe_message: str, wrap_assistant_json: bool) -> list:
+    """Assemble recent conversation messages and append the sanitized user turn.
+    
+    Args:
+        session_id: User session identifier
+        conv_id: Conversation identifier within the session
+        safe_message: Sanitized user input message
+        wrap_assistant_json: Whether to wrap assistant responses in JSON format
+        
+    Returns:
+        List of message dictionaries with role and content for LLM context
+    """
     conv_doc = db_manager.get_conversation(session_id, conv_id)
     prior_messages = (conv_doc.get("messages") or [])[-4:]
     llm_history = []
@@ -50,6 +72,25 @@ def _build_chat_history(session_id: str, conv_id: str, safe_message: str, wrap_a
 
 @router.post("/chat", response_model=ChatResponse)
 async def assistant_chat(payload: ChatRequest):
+    """Handle contextual AI chat replies backed by cached-first environmental data.
+    
+    Generates structured JSON responses with situation summary, recommended actions,
+    and precautions based on real-time air quality, weather, forecast, and user profile.
+    Automatically degrades gracefully when AI service is unavailable.
+    
+    Args:
+        payload: ChatRequest with message, session_id, coordinates, and preferences
+        
+    Returns:
+        ChatResponse with structured AI reply, context metadata, and conversation ID
+        
+    Raises:
+        HTTPException: 400 if message is empty after sanitization
+        
+    Example:
+        POST /api/assistant/chat
+        {"message": "Should I go jogging now?", "session_id": "user123", ...}
+    """
     conv_id = payload.conversation_id or f"conv_{payload.session_id}"
     safe_message = sanitize_user_text(payload.message, max_len=1500)
     if not safe_message:
@@ -145,7 +186,25 @@ async def assistant_chat(payload: ChatRequest):
 
 @router.post("/chat/stream")
 async def assistant_chat_stream(payload: ChatRequest):
-    """Stream AI chat responses over Server-Sent Events for sub-second first-token feedback."""
+    """Stream AI chat responses over Server-Sent Events for sub-second first-token feedback.
+    
+    Provides real-time token-by-token streaming for immediate user feedback with
+    metadata events, delta content events, completion events, and error events.
+    Optimized for low-latency conversational experiences.
+    
+    Args:
+        payload: ChatRequest with message, session_id, coordinates, and preferences
+        
+    Returns:
+        StreamingResponse with text/event-stream content type
+        
+    Raises:
+        HTTPException: 400 if message is empty after sanitization
+        
+    Example:
+        POST /api/assistant/chat/stream
+        Returns: data: {"type":"meta",...}\ndata: {"type":"delta","content":"The"}\n...
+    """
     conv_id = payload.conversation_id or f"conv_{payload.session_id}"
     safe_message = sanitize_user_text(payload.message, max_len=1500)
     if not safe_message:
@@ -224,6 +283,21 @@ async def get_chat_history(
     session_id: str = Query(..., min_length=3, max_length=120),
     conversation_id: Optional[str] = Query(default=None, max_length=120),
 ):
+    """Return saved assistant conversation messages for a session.
+    
+    Retrieves stored conversation history including user messages and assistant
+    responses with timestamps and structured content.
+    
+    Args:
+        session_id: User session identifier (3-120 characters)
+        conversation_id: Optional specific conversation ID (defaults to default conversation)
+        
+    Returns:
+        Dictionary with conversation_id and messages array
+        
+    Example:
+        GET /api/assistant/history?session_id=user123
+    """
     doc = db_manager.get_conversation(session_id, conversation_id)
     return {
         "conversation_id": doc.get("conversation_id"),
@@ -236,12 +310,46 @@ async def clear_chat_history(
     session_id: str = Query(..., min_length=3, max_length=120),
     conversation_id: Optional[str] = Query(default=None, max_length=120),
 ):
+    """Clear stored conversation messages for a session.
+    
+    Permanently deletes all conversation history for the specified session and
+    conversation, allowing users to start fresh conversations.
+    
+    Args:
+        session_id: User session identifier (3-120 characters)
+        conversation_id: Optional specific conversation ID (defaults to default conversation)
+        
+    Returns:
+        Dictionary with cleared=True confirmation
+        
+    Example:
+        DELETE /api/assistant/history?session_id=user123
+    """
     db_manager.clear_conversation(session_id, conversation_id)
     return {"cleared": True}
 
 
 @router.post("/recommendations", response_model=RecommendationsResponse)
 async def get_personalized_recommendations(payload: RecommendationsRequest):
+    """Generate and cache 4 personalized dashboard action cards from live conditions.
+    
+    Creates AI-powered action cards (outdoor, ventilation, commute, indoor) tailored
+    to current AQI, weather, and user profile. Results are cached for 10 minutes to
+    reduce API calls while maintaining freshness.
+    
+    Args:
+        payload: RecommendationsRequest with session_id, coordinates, and preferences
+        
+    Returns:
+        RecommendationsResponse with AI-generated cards, interpretation, and metadata
+        
+    Raises:
+        HTTPException: 502 if live air quality data is unavailable
+        
+    Example:
+        POST /api/assistant/recommendations
+        {"session_id": "user123", "latitude": 28.6139, "longitude": 77.2090, ...}
+    """
     rec_cache_key = (
         f"recs:{payload.session_id}:{round(payload.latitude, 3)}:"
         f"{round(payload.longitude, 3)}:{payload.aqi_standard}"

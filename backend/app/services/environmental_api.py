@@ -43,11 +43,13 @@ class ExternalAPIError(Exception):
     """Raised when an upstream environmental or geocoding API fails."""
 
     def __init__(self, message: str, status_code: int = 502) -> None:
+        """Initialize the error with a safe user-facing message and HTTP status code."""
         super().__init__(message)
         self.status_code = status_code
 
 
 def _degrees_to_cardinal(degrees: Optional[float]) -> Optional[str]:
+    """Convert compass wind direction in degrees to an 8-point cardinal label."""
     if degrees is None:
         return None
     dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
@@ -56,6 +58,7 @@ def _degrees_to_cardinal(degrees: Optional[float]) -> Optional[str]:
 
 
 def _round_coord(val: float) -> float:
+    """Round coordinates to 3 decimal places (~110 m) for cache key sharing."""
     return round(float(val), 3)
 
 
@@ -82,6 +85,7 @@ def _get_http_client() -> httpx.AsyncClient:
 
 
 async def close_http_client() -> None:
+    """Close the shared HTTPX async client gracefully on shutdown."""
     global _shared_http_client
     if _shared_http_client is not None and not _shared_http_client.is_closed:
         await _shared_http_client.aclose()
@@ -184,6 +188,60 @@ async def _fetch_json_with_retry(
         _inflight_requests.pop(inflight_key, None)
 
 
+def _parse_open_meteo_air_quality(
+    payload: Dict[str, Any],
+    latitude: float,
+    longitude: float,
+    standard: AqiStandard,
+) -> Dict[str, Any]:
+    """Normalize Open-Meteo current air quality payload with strict US/CPCB scale separation."""
+    current = payload.get("current") or {}
+    pm2_5 = current.get("pm2_5")
+    pm10 = current.get("pm10")
+    co = current.get("carbon_monoxide")
+    no2 = current.get("nitrogen_dioxide")
+    so2 = current.get("sulphur_dioxide")
+    o3 = current.get("ozone")
+    us_aqi = current.get("us_aqi")
+    eu_aqi = current.get("european_aqi")
+
+    us_class = classify_aqi("US_AQI", us_aqi=us_aqi)
+    cpcb_class = classify_aqi(
+        "CPCB_AQI",
+        pm2_5=pm2_5,
+        pm10=pm10,
+        no2=no2,
+        so2=so2,
+        o3=o3,
+        co_ug_m3=co,
+    )
+    active_class = cpcb_class if standard == "CPCB_AQI" else us_class
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    return {
+        "latitude": payload.get("latitude", latitude),
+        "longitude": payload.get("longitude", longitude),
+        "timezone": payload.get("timezone", "UTC"),
+        "last_updated": current.get("time") or now_iso,
+        "fetched_at": now_iso,
+        "data_source": "Live Air Quality Feed",
+        "us_aqi": us_aqi,
+        "european_aqi": eu_aqi,
+        "cpcb_aqi": cpcb_class.value,
+        "active_classification": active_class.__dict__,
+        "us_classification": us_class.__dict__,
+        "cpcb_classification": cpcb_class.__dict__,
+        "pollutants": {
+            "pm2_5": pm2_5,
+            "pm10": pm10,
+            "carbon_monoxide": co,
+            "nitrogen_dioxide": no2,
+            "sulphur_dioxide": so2,
+            "ozone": o3,
+        },
+    }
+
+
 async def fetch_air_quality(
     latitude: float,
     longitude: float,
@@ -225,57 +283,14 @@ async def fetch_air_quality(
             return stale
         raise
 
-    current = payload.get("current") or {}
-    pm2_5 = current.get("pm2_5")
-    pm10 = current.get("pm10")
-    co = current.get("carbon_monoxide")
-    no2 = current.get("nitrogen_dioxide")
-    so2 = current.get("sulphur_dioxide")
-    o3 = current.get("ozone")
-    us_aqi = current.get("us_aqi")
-    eu_aqi = current.get("european_aqi")
-
-    us_class = classify_aqi("US_AQI", us_aqi=us_aqi)
-    cpcb_class = classify_aqi(
-        "CPCB_AQI",
-        pm2_5=pm2_5,
-        pm10=pm10,
-        no2=no2,
-        so2=so2,
-        o3=o3,
-        co_ug_m3=co,
-    )
-    active_class = cpcb_class if standard == "CPCB_AQI" else us_class
-    now_iso = datetime.now(timezone.utc).isoformat()
-
-    result = {
-        "latitude": payload.get("latitude", latitude),
-        "longitude": payload.get("longitude", longitude),
-        "timezone": payload.get("timezone", "UTC"),
-        "last_updated": current.get("time") or now_iso,
-        "fetched_at": now_iso,
-        "data_source": "Live Air Quality Feed",
-        "us_aqi": us_aqi,
-        "european_aqi": eu_aqi,
-        "cpcb_aqi": cpcb_class.value,
-        "active_classification": active_class.__dict__,
-        "us_classification": us_class.__dict__,
-        "cpcb_classification": cpcb_class.__dict__,
-        "pollutants": {
-            "pm2_5": pm2_5,
-            "pm10": pm10,
-            "carbon_monoxide": co,
-            "nitrogen_dioxide": no2,
-            "sulphur_dioxide": so2,
-            "ozone": o3,
-        },
-    }
+    result = _parse_open_meteo_air_quality(payload, latitude, longitude, standard)
     api_cache.set(cache_key, result, ttl_seconds=600)
     api_cache.set(f"stale:{cache_key}", result, ttl_seconds=3600)
     return result
 
 
 def _format_metno_symbol(symbol_code: Optional[str]) -> str:
+    """Translate MET Norway weather symbol codes into concise readable descriptions."""
     if not symbol_code:
         return "Live conditions available"
     base = symbol_code.split("_")[0].lower()
@@ -363,6 +378,32 @@ async def _fetch_weather_from_met_no(
     }
 
 
+def _parse_open_meteo_weather(
+    payload: Dict[str, Any], latitude: float, longitude: float
+) -> Dict[str, Any]:
+    """Normalize Open-Meteo current weather payload into WeatherResponse fields."""
+    current = payload.get("current") or {}
+    code = current.get("weather_code")
+    wind_dir = current.get("wind_direction_10m")
+    now_iso = datetime.now(timezone.utc).isoformat()
+    return {
+        "latitude": payload.get("latitude", latitude),
+        "longitude": payload.get("longitude", longitude),
+        "timezone": payload.get("timezone", "UTC"),
+        "last_updated": current.get("time") or now_iso,
+        "fetched_at": now_iso,
+        "data_source": "Live Weather Feed",
+        "temperature_c": current.get("temperature_2m"),
+        "apparent_temperature_c": current.get("apparent_temperature"),
+        "humidity_percent": current.get("relative_humidity_2m"),
+        "wind_speed_kmh": current.get("wind_speed_10m"),
+        "wind_direction_deg": wind_dir,
+        "wind_direction_cardinal": _degrees_to_cardinal(wind_dir),
+        "weather_code": code,
+        "weather_condition": WMO_WEATHER_CODES.get(code, "Conditions available"),
+    }
+
+
 async def fetch_weather(latitude: float, longitude: float) -> Dict[str, Any]:
     """Fetch current weather conditions with automatic backup provider fallback."""
     lat_r, lon_r = _round_coord(latitude), _round_coord(longitude)
@@ -375,16 +416,7 @@ async def fetch_weather(latitude: float, longitude: float) -> Dict[str, Any]:
     params = {
         "latitude": latitude,
         "longitude": longitude,
-        "current": ",".join(
-            [
-                "temperature_2m",
-                "relative_humidity_2m",
-                "apparent_temperature",
-                "weather_code",
-                "wind_speed_10m",
-                "wind_direction_10m",
-            ]
-        ),
+        "current": "temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m",
         "timezone": "auto",
     }
 
@@ -393,26 +425,7 @@ async def fetch_weather(latitude: float, longitude: float) -> Dict[str, Any]:
         payload = await _fetch_json_with_retry(
             settings.open_meteo_weather_url, params, "live weather data", retries=0
         )
-        current = payload.get("current") or {}
-        code = current.get("weather_code")
-        wind_dir = current.get("wind_direction_10m")
-        now_iso = datetime.now(timezone.utc).isoformat()
-        result = {
-            "latitude": payload.get("latitude", latitude),
-            "longitude": payload.get("longitude", longitude),
-            "timezone": payload.get("timezone", "UTC"),
-            "last_updated": current.get("time") or now_iso,
-            "fetched_at": now_iso,
-            "data_source": "Live Weather Feed",
-            "temperature_c": current.get("temperature_2m"),
-            "apparent_temperature_c": current.get("apparent_temperature"),
-            "humidity_percent": current.get("relative_humidity_2m"),
-            "wind_speed_kmh": current.get("wind_speed_10m"),
-            "wind_direction_deg": wind_dir,
-            "wind_direction_cardinal": _degrees_to_cardinal(wind_dir),
-            "weather_code": code,
-            "weather_condition": WMO_WEATHER_CODES.get(code, "Conditions available"),
-        }
+        result = _parse_open_meteo_weather(payload, latitude, longitude)
     except ExternalAPIError as primary_err:
         logger.warning("Primary weather provider unavailable (%s); trying backup feed.", primary_err)
         try:
@@ -428,6 +441,79 @@ async def fetch_weather(latitude: float, longitude: float) -> Dict[str, Any]:
     api_cache.set(cache_key, result, ttl_seconds=600)
     api_cache.set(f"stale:{cache_key}", result, ttl_seconds=3600)
     return result
+
+
+def _find_forecast_start_index(times: List[str], hours: int) -> int:
+    """Locate the current UTC hour slot inside a forecast array safely."""
+    start_idx = 0
+    now_hour_prefix = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H")
+    for idx, t in enumerate(times):
+        if t.startswith(now_hour_prefix):
+            start_idx = idx
+            break
+    if start_idx + hours > len(times):
+        return 0
+    return start_idx
+
+
+def _safe_series_val(series: Optional[List[Any]], index: int) -> Any:
+    """Safely index an hourly forecast series even if truncated."""
+    if not series or index >= len(series):
+        return None
+    return series[index]
+
+
+def _build_hourly_forecast_points(
+    aq_h: Dict[str, Any],
+    wx_h: Dict[str, Any],
+    times: List[str],
+    standard: AqiStandard,
+    start_idx: int,
+    end_idx: int,
+) -> List[Dict[str, Any]]:
+    """Build aligned hourly forecast records for charts and planners."""
+    points: List[Dict[str, Any]] = []
+    for i in range(start_idx, end_idx):
+        pm2_5 = _safe_series_val(aq_h.get("pm2_5"), i)
+        pm10 = _safe_series_val(aq_h.get("pm10"), i)
+        co = _safe_series_val(aq_h.get("carbon_monoxide"), i)
+        no2 = _safe_series_val(aq_h.get("nitrogen_dioxide"), i)
+        so2 = _safe_series_val(aq_h.get("sulphur_dioxide"), i)
+        o3 = _safe_series_val(aq_h.get("ozone"), i)
+        us_aqi = _safe_series_val(aq_h.get("us_aqi"), i)
+        eu_aqi = _safe_series_val(aq_h.get("european_aqi"), i)
+
+        cpcb_val, _ = compute_cpcb_aqi_from_pollutants(
+            pm2_5=pm2_5, pm10=pm10, no2=no2, so2=so2, o3=o3, co_ug_m3=co
+        )
+        cls = classify_aqi(
+            standard,
+            us_aqi=us_aqi,
+            pm2_5=pm2_5,
+            pm10=pm10,
+            no2=no2,
+            so2=so2,
+            o3=o3,
+            co_ug_m3=co,
+        )
+        points.append(
+            {
+                "time": times[i],
+                "us_aqi": us_aqi,
+                "european_aqi": eu_aqi,
+                "cpcb_aqi": cpcb_val,
+                "active_aqi": cls.value,
+                "active_category": cls.category,
+                "pm2_5": pm2_5,
+                "pm10": pm10,
+                "ozone": o3,
+                "nitrogen_dioxide": no2,
+                "temperature_c": _safe_series_val(wx_h.get("temperature_2m"), i),
+                "humidity_percent": _safe_series_val(wx_h.get("relative_humidity_2m"), i),
+                "wind_speed_kmh": _safe_series_val(wx_h.get("wind_speed_10m"), i),
+            }
+        )
+    return points
 
 
 async def fetch_air_quality_forecast(
@@ -447,18 +533,7 @@ async def fetch_air_quality_forecast(
     aq_params = {
         "latitude": latitude,
         "longitude": longitude,
-        "hourly": ",".join(
-            [
-                "us_aqi",
-                "european_aqi",
-                "pm10",
-                "pm2_5",
-                "carbon_monoxide",
-                "nitrogen_dioxide",
-                "sulphur_dioxide",
-                "ozone",
-            ]
-        ),
+        "hourly": "us_aqi,european_aqi,pm10,pm2_5,carbon_monoxide,nitrogen_dioxide,sulphur_dioxide,ozone",
         "forecast_days": 2,
         "timezone": "auto",
     }
@@ -475,7 +550,7 @@ async def fetch_air_quality_forecast(
             settings.open_meteo_air_quality_url, aq_params, "hourly air quality forecast"
         ),
         _fetch_json_with_retry(
-            settings.open_meteo_weather_url, wx_params, "hourly weather forecast", retries=1
+            settings.open_meteo_weather_url, wx_params, "hourly weather forecast", retries=0
         ),
         return_exceptions=True,
     )
@@ -488,71 +563,13 @@ async def fetch_air_quality_forecast(
 
     aq_payload = aq_res
     wx_payload = wx_res if not isinstance(wx_res, Exception) else {}
-
     aq_h = aq_payload.get("hourly") or {}
     wx_h = wx_payload.get("hourly") or {}
     times = aq_h.get("time") or []
 
-    # Start from the current hour in the location's forecast array if aligned, else index 0
-    start_idx = 0
-    now_hour_prefix = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H")
-    for idx, t in enumerate(times):
-        if t.startswith(now_hour_prefix):
-            start_idx = idx
-            break
-
-    # Fall back to index 0 if timezone offset shifted beyond prefix match
-    if start_idx + hours > len(times):
-        start_idx = 0
-
-    points: List[Dict[str, Any]] = []
+    start_idx = _find_forecast_start_index(times, hours)
     end_idx = min(len(times), start_idx + hours)
-    for i in range(start_idx, end_idx):
-        pm2_5 = (aq_h.get("pm2_5") or [None] * len(times))[i]
-        pm10 = (aq_h.get("pm10") or [None] * len(times))[i]
-        co = (aq_h.get("carbon_monoxide") or [None] * len(times))[i]
-        no2 = (aq_h.get("nitrogen_dioxide") or [None] * len(times))[i]
-        so2 = (aq_h.get("sulphur_dioxide") or [None] * len(times))[i]
-        o3 = (aq_h.get("ozone") or [None] * len(times))[i]
-        us_aqi = (aq_h.get("us_aqi") or [None] * len(times))[i]
-        eu_aqi = (aq_h.get("european_aqi") or [None] * len(times))[i]
-
-        cpcb_val, _ = compute_cpcb_aqi_from_pollutants(
-            pm2_5=pm2_5, pm10=pm10, no2=no2, so2=so2, o3=o3, co_ug_m3=co
-        )
-        cls = classify_aqi(
-            standard,
-            us_aqi=us_aqi,
-            pm2_5=pm2_5,
-            pm10=pm10,
-            no2=no2,
-            so2=so2,
-            o3=o3,
-            co_ug_m3=co,
-        )
-
-        wx_len = len(wx_h.get("time") or [])
-        temp = (wx_h.get("temperature_2m") or [None] * wx_len)[i] if i < wx_len else None
-        hum = (wx_h.get("relative_humidity_2m") or [None] * wx_len)[i] if i < wx_len else None
-        wind = (wx_h.get("wind_speed_10m") or [None] * wx_len)[i] if i < wx_len else None
-
-        points.append(
-            {
-                "time": times[i],
-                "us_aqi": us_aqi,
-                "european_aqi": eu_aqi,
-                "cpcb_aqi": cpcb_val,
-                "active_aqi": cls.value,
-                "active_category": cls.category,
-                "pm2_5": pm2_5,
-                "pm10": pm10,
-                "ozone": o3,
-                "nitrogen_dioxide": no2,
-                "temperature_c": temp,
-                "humidity_percent": hum,
-                "wind_speed_kmh": wind,
-            }
-        )
+    points = _build_hourly_forecast_points(aq_h, wx_h, times, standard, start_idx, end_idx)
 
     result = {
         "latitude": aq_payload.get("latitude", latitude),
@@ -564,6 +581,7 @@ async def fetch_air_quality_forecast(
         "hourly": points,
     }
     api_cache.set(cache_key, result, ttl_seconds=600)
+    api_cache.set(f"stale:{cache_key}", result, ttl_seconds=3600)
     return result
 
 

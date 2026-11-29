@@ -85,6 +85,7 @@ class DatabaseManager:
             return False
 
     def close(self) -> None:
+        """Close the MongoDB client connection cleanly."""
         if self._client is not None:
             self._client.close()
             self._client = None
@@ -129,6 +130,7 @@ class DatabaseManager:
         )
 
     def upsert_user_profile(self, session_id: str, profile_data: Dict[str, Any]) -> Dict[str, Any]:
+        """Insert or update a user's household profile for the given session."""
         now = datetime.now(timezone.utc)
         doc = {
             **profile_data,
@@ -155,6 +157,7 @@ class DatabaseManager:
             return doc
 
     def get_user_profile(self, session_id: str) -> Optional[Dict[str, Any]]:
+        """Fetch stored profile preferences for a session, if present."""
         if self.is_connected and self._db is not None:
             return self._db.users.find_one({"session_id": session_id}, {"_id": 0})
         with self._lock:
@@ -164,6 +167,7 @@ class DatabaseManager:
         return None
 
     def get_conversation(self, session_id: str, conversation_id: Optional[str] = None) -> Dict[str, Any]:
+        """Retrieve chat conversation history for a session."""
         cid = conversation_id or f"conv_{session_id}"
         if self.is_connected and self._db is not None:
             doc = self._db.conversations.find_one(
@@ -182,6 +186,7 @@ class DatabaseManager:
     def append_conversation_messages(
         self, session_id: str, conversation_id: str, new_messages: List[Dict[str, Any]]
     ) -> None:
+        """Append new chat turns while keeping the latest 40 messages."""
         now = datetime.now(timezone.utc)
         if self.is_connected and self._db is not None:
             self._db.conversations.update_one(
@@ -212,6 +217,7 @@ class DatabaseManager:
             )
 
     def clear_conversation(self, session_id: str, conversation_id: Optional[str] = None) -> None:
+        """Delete conversation history for a session."""
         cid = conversation_id or f"conv_{session_id}"
         if self.is_connected and self._db is not None:
             self._db.conversations.delete_one(
@@ -226,6 +232,7 @@ class DatabaseManager:
             ]
 
     def save_daily_plan(self, session_id: str, plan_doc: Dict[str, Any]) -> Dict[str, Any]:
+        """Persist a generated daily activity plan for the session."""
         now = datetime.now(timezone.utc)
         record = {**plan_doc, "session_id": session_id, "created_at": now}
         if self.is_connected and self._db is not None:
@@ -237,6 +244,7 @@ class DatabaseManager:
         return record
 
     def get_latest_plan(self, session_id: str) -> Optional[Dict[str, Any]]:
+        """Return the most recent saved daily plan for a session."""
         if self.is_connected and self._db is not None:
             return self._db.saved_plans.find_one(
                 {"session_id": session_id},
@@ -248,6 +256,7 @@ class DatabaseManager:
             return dict(matches[-1]) if matches else None
 
     def log_pollution_reading(self, session_id: str, reading: Dict[str, Any]) -> None:
+        """Record a deduplicated air quality reading snapshot for trend alerts."""
         now = datetime.now(timezone.utc)
         record = {**reading, "session_id": session_id, "recorded_at": now}
         if self.is_connected and self._db is not None:
@@ -270,6 +279,7 @@ class DatabaseManager:
             self._memory["pollution_history"] = self._memory["pollution_history"][-200:]
 
     def log_user_activity(self, session_id: str, activity: Dict[str, Any]) -> Dict[str, Any]:
+        """Store an emissions-impact calculation entry for a session."""
         now = datetime.now(timezone.utc)
         record = {**activity, "session_id": session_id, "created_at": now}
         if self.is_connected and self._db is not None:
@@ -281,6 +291,7 @@ class DatabaseManager:
         return record
 
     def get_history(self, session_id: str, limit: int = 20) -> Dict[str, Any]:
+        """Fetch recent pollution readings, commute impact logs, and saved plans."""
         if self.is_connected and self._db is not None:
             pollution = list(
                 self._db.pollution_history.find({"session_id": session_id}, {"_id": 0})
