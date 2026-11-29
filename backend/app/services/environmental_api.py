@@ -3,6 +3,7 @@
 import asyncio
 from datetime import datetime, timezone
 import logging
+import math
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -143,6 +144,21 @@ async def _fetch_json_with_retry(
                 if not future.done():
                     future.set_result(data)
                 return data
+            except httpx.HTTPStatusError as exc:
+                last_exc = exc
+                status_code = exc.response.status_code if exc.response is not None else None
+                logger.warning(
+                    "%s attempt %d/%d failed (HTTP %s): %s",
+                    label,
+                    attempt + 1,
+                    retries + 1,
+                    status_code,
+                    exc,
+                )
+                if status_code in (400, 403, 404, 429):
+                    break
+                if attempt < retries:
+                    await asyncio.sleep(0.35 * (attempt + 1))
             except httpx.HTTPError as exc:
                 last_exc = exc
                 logger.warning(
@@ -259,8 +275,96 @@ async def fetch_air_quality(
     return result
 
 
+def _format_metno_symbol(symbol_code: Optional[str]) -> str:
+    if not symbol_code:
+        return "Live conditions available"
+    base = symbol_code.split("_")[0].lower()
+    mapping = {
+        "clearsky": "Clear sky",
+        "fair": "Mainly clear",
+        "partlycloudy": "Partly cloudy",
+        "cloudy": "Overcast",
+        "fog": "Fog",
+        "lightrain": "Light rain",
+        "rain": "Rain",
+        "heavyrain": "Heavy rain",
+        "lightrainshowers": "Light rain showers",
+        "rainshowers": "Rain showers",
+        "heavyrainshowers": "Heavy rain showers",
+        "lightsleet": "Light sleet",
+        "sleet": "Sleet",
+        "lightsnow": "Light snow",
+        "snow": "Snow",
+        "heavysnow": "Heavy snow",
+        "rainandthunder": "Thunderstorm",
+        "lightrainandthunder": "Light rain with thunder",
+        "heavyrainandthunder": "Heavy rain with thunder",
+    }
+    return mapping.get(base, base.replace("and", " & ").title())
+
+
+def _compute_apparent_temp_c(
+    temp_c: Optional[float], humidity_pct: Optional[float], wind_ms: Optional[float]
+) -> Optional[float]:
+    """Compute Steadman Apparent Temperature from real temperature, humidity, and wind."""
+    if temp_c is None or humidity_pct is None or wind_ms is None:
+        return temp_c
+    vapor_pressure = (humidity_pct / 100.0) * 6.105 * math.exp(
+        (17.27 * temp_c) / (237.7 + temp_c)
+    )
+    apparent = temp_c + 0.33 * vapor_pressure - 0.70 * wind_ms - 4.00
+    return round(apparent, 1)
+
+
+async def _fetch_weather_from_met_no(
+    latitude: float, longitude: float, user_agent: str
+) -> Dict[str, Any]:
+    """Secondary no-key weather fallback using MET Norway Locationforecast 2.0."""
+    payload = await _fetch_json_with_retry(
+        "https://api.met.no/weatherapi/locationforecast/2.0/compact",
+        {"lat": round(float(latitude), 4), "lon": round(float(longitude), 4)},
+        "backup live weather data",
+        retries=0,
+        headers={"User-Agent": user_agent},
+    )
+    timeseries = ((payload.get("properties") or {}).get("timeseries")) or []
+    if not timeseries:
+        raise ExternalAPIError("Backup weather service returned no timeseries.")
+
+    first = timeseries[0]
+    data = first.get("data") or {}
+    instant = (data.get("instant") or {}).get("details") or {}
+    next_1h = ((data.get("next_1_hours") or {}).get("summary") or {}).get("symbol_code")
+    next_6h = ((data.get("next_6_hours") or {}).get("summary") or {}).get("symbol_code")
+    symbol = next_1h or next_6h
+
+    temp_c = instant.get("air_temperature")
+    humidity = instant.get("relative_humidity")
+    wind_ms = instant.get("wind_speed")
+    wind_kmh = round(float(wind_ms) * 3.6, 1) if wind_ms is not None else None
+    wind_dir = instant.get("wind_from_direction")
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    return {
+        "latitude": latitude,
+        "longitude": longitude,
+        "timezone": "UTC",
+        "last_updated": first.get("time") or now_iso,
+        "fetched_at": now_iso,
+        "data_source": "Live Weather Feed",
+        "temperature_c": temp_c,
+        "apparent_temperature_c": _compute_apparent_temp_c(temp_c, humidity, wind_ms),
+        "humidity_percent": humidity,
+        "wind_speed_kmh": wind_kmh,
+        "wind_direction_deg": wind_dir,
+        "wind_direction_cardinal": _degrees_to_cardinal(wind_dir),
+        "weather_code": None,
+        "weather_condition": _format_metno_symbol(symbol),
+    }
+
+
 async def fetch_weather(latitude: float, longitude: float) -> Dict[str, Any]:
-    """Fetch current weather conditions from Open-Meteo Weather API."""
+    """Fetch current weather conditions with automatic backup provider fallback."""
     lat_r, lon_r = _round_coord(latitude), _round_coord(longitude)
     cache_key = f"wx:{lat_r}:{lon_r}"
     cached = api_cache.get(cache_key)
@@ -284,37 +388,43 @@ async def fetch_weather(latitude: float, longitude: float) -> Dict[str, Any]:
         "timezone": "auto",
     }
 
+    result: Optional[Dict[str, Any]] = None
     try:
         payload = await _fetch_json_with_retry(
-            settings.open_meteo_weather_url, params, "live weather data"
+            settings.open_meteo_weather_url, params, "live weather data", retries=0
         )
-    except ExternalAPIError:
-        stale = api_cache.get(f"stale:{cache_key}")
-        if stale is not None:
-            return stale
-        raise
+        current = payload.get("current") or {}
+        code = current.get("weather_code")
+        wind_dir = current.get("wind_direction_10m")
+        now_iso = datetime.now(timezone.utc).isoformat()
+        result = {
+            "latitude": payload.get("latitude", latitude),
+            "longitude": payload.get("longitude", longitude),
+            "timezone": payload.get("timezone", "UTC"),
+            "last_updated": current.get("time") or now_iso,
+            "fetched_at": now_iso,
+            "data_source": "Live Weather Feed",
+            "temperature_c": current.get("temperature_2m"),
+            "apparent_temperature_c": current.get("apparent_temperature"),
+            "humidity_percent": current.get("relative_humidity_2m"),
+            "wind_speed_kmh": current.get("wind_speed_10m"),
+            "wind_direction_deg": wind_dir,
+            "wind_direction_cardinal": _degrees_to_cardinal(wind_dir),
+            "weather_code": code,
+            "weather_condition": WMO_WEATHER_CODES.get(code, "Conditions available"),
+        }
+    except ExternalAPIError as primary_err:
+        logger.warning("Primary weather provider unavailable (%s); trying backup feed.", primary_err)
+        try:
+            result = await _fetch_weather_from_met_no(
+                latitude, longitude, settings.nominatim_user_agent
+            )
+        except ExternalAPIError:
+            stale = api_cache.get(f"stale:{cache_key}")
+            if stale is not None:
+                return stale
+            raise primary_err
 
-    current = payload.get("current") or {}
-    code = current.get("weather_code")
-    wind_dir = current.get("wind_direction_10m")
-    now_iso = datetime.now(timezone.utc).isoformat()
-
-    result = {
-        "latitude": payload.get("latitude", latitude),
-        "longitude": payload.get("longitude", longitude),
-        "timezone": payload.get("timezone", "UTC"),
-        "last_updated": current.get("time") or now_iso,
-        "fetched_at": now_iso,
-        "data_source": "Live Weather Feed",
-        "temperature_c": current.get("temperature_2m"),
-        "apparent_temperature_c": current.get("apparent_temperature"),
-        "humidity_percent": current.get("relative_humidity_2m"),
-        "wind_speed_kmh": current.get("wind_speed_10m"),
-        "wind_direction_deg": wind_dir,
-        "wind_direction_cardinal": _degrees_to_cardinal(wind_dir),
-        "weather_code": code,
-        "weather_condition": WMO_WEATHER_CODES.get(code, "Conditions available"),
-    }
     api_cache.set(cache_key, result, ttl_seconds=600)
     api_cache.set(f"stale:{cache_key}", result, ttl_seconds=3600)
     return result

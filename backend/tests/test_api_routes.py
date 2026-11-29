@@ -176,3 +176,44 @@ def test_profile_impact_and_history_workflow(client):
     assert history_resp.status_code == 200
     assert len(history_resp.json()["user_activities"]) == 1
 
+
+def test_weather_falls_back_to_met_no_when_primary_fails(client):
+    from app.services.environmental_api import ExternalAPIError
+
+    sample_met_no = {
+        "properties": {
+            "timeseries": [
+                {
+                    "time": "2026-11-29T11:00:00Z",
+                    "data": {
+                        "instant": {
+                            "details": {
+                                "air_temperature": 27.2,
+                                "relative_humidity": 80.0,
+                                "wind_from_direction": 180.0,
+                                "wind_speed": 3.0,
+                            }
+                        },
+                        "next_1_hours": {"summary": {"symbol_code": "partlycloudy_day"}},
+                    },
+                }
+            ]
+        }
+    }
+
+    async def fake_fetch_json(url, params, label, retries=1, headers=None):
+        if "open-meteo" in url:
+            raise ExternalAPIError("Unable to fetch live weather data right now.")
+        return sample_met_no
+
+    with patch("app.services.environmental_api._fetch_json_with_retry", side_effect=fake_fetch_json):
+        resp = client.get("/api/weather?latitude=8.9287&longitude=77.3881")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["temperature_c"] == 27.2
+        assert body["humidity_percent"] == 80.0
+        assert body["wind_speed_kmh"] == 10.8
+        assert body["wind_direction_cardinal"] == "S"
+        assert body["weather_condition"] == "Partly cloudy"
+        assert body["apparent_temperature_c"] is not None
+
